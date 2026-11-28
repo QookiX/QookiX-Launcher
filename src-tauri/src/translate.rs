@@ -1,4 +1,4 @@
-//! 内容描述翻译：对接自建翻译服务（trans.zhayi.cc）。
+//! 内容描述翻译：对接自建翻译服务（service.qookix.cn）。
 //! 带本地磁盘缓存（`cache/translations.json`，TTL 7 天），命中缓存零配额消耗。
 
 use crate::state::AppState;
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 mod cache;
 use cache::{CacheBatch, Purpose, Service};
 
-const BASE: &str = "https://trans.zhayi.cc";
+const BASE: &str = "https://service.qookix.cn";
 const LANG: &str = "zh";
 /// 缓存有效期：7 天
 const CACHE_TTL: u64 = 7 * 24 * 3600;

@@ -1,0 +1,294 @@
+//! 内容批量更新前快照与一键回滚。
+//! 快照存放在 `instances/<id>/content-snapshots/<kind>/<snapshot_id>/`。
+
+use crate::models::InstalledContent;
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MAX_SNAPSHOTS_PER_KIND: usize = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotEntry {
+    pub record: InstalledContent,
+    pub disk_filename: String,
+    pub backed_up_file: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentSnapshotManifest {
+    pub id: String,
+    pub created_at: u64,
+    pub kind: String,
+    pub entries: Vec<SnapshotEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SnapshotItemSummary {
+    pub name: String,
+    pub version: Option<String>,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContentSnapshotMeta {
+    pub id: String,
+    pub created_at: u64,
+    pub kind: String,
+    pub count: usize,
+    pub items: Vec<SnapshotItemSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RollbackResult {
+    pub restored_count: usize,
+    pub snapshot_id: String,
+}
+
+fn snapshots_root(state: &AppState, instance_id: &str, kind: &str) -> PathBuf {
+    state
+        .instances_dir()
+        .join(instance_id)
+        .join("content-snapshots")
+        .join(kind)
+}
+
+fn content_dir(state: &AppState, instance_id: &str, kind: &str) -> PathBuf {
+    state
+        .instances_dir()
+        .join(instance_id)
+        .join(crate::modrinth::kind_folder(kind))
+}
+
+fn to_meta(manifest: &ContentSnapshotManifest) -> ContentSnapshotMeta {
+    ContentSnapshotMeta {
+        id: manifest.id.clone(),
+        created_at: manifest.created_at,
+        kind: manifest.kind.clone(),
+        count: manifest.entries.len(),
+        items: manifest
+            .entries
+            .iter()
+            .map(|e| SnapshotItemSummary {
+                name: e
+                    .record
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| e.record.filename.clone()),
+                version: e.record.version.clone(),
+                filename: e.record.filename.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn prune_old_snapshots(root: &Path) {
+    let Ok(rd) = fs::read_dir(root) else {
+        return;
+    };
+    let mut dirs: Vec<(u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let manifest_path = path.join("manifest.json");
+            let data = fs::read_to_string(&manifest_path).ok()?;
+            let manifest: ContentSnapshotManifest = serde_json::from_str(&data).ok()?;
+            Some((manifest.created_at, path))
+        })
+        .collect();
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old_dir) in dirs.into_iter().skip(MAX_SNAPSHOTS_PER_KIND) {
+        let _ = fs::remove_dir_all(old_dir);
+    }
+}
+
+pub fn create_snapshot(
+    state: &AppState,
+    instance_id: &str,
+    kind: &str,
+    filenames: Vec<String>,
+) -> Result<ContentSnapshotMeta, String> {
+    if filenames.is_empty() {
+        return Err("没有需要创建快照的内容".into());
+    }
+    let _files = state.jobs.reserve_game_files(instance_id)?;
+    let instance = crate::instances::get_instance(state, instance_id)?;
+    let records = crate::instances::into_content_records(instance, kind);
+    let src_dir = content_dir(state, instance_id, kind);
+    if !src_dir.is_dir() {
+        return Err("内容目录不存在".into());
+    }
+
+    let created_at = crate::util::now_secs();
+    let id = format!("{}-{}", created_at, &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let root = snapshots_root(state, instance_id, kind);
+    let snap_dir = root.join(&id);
+    let files_dir = snap_dir.join("files");
+    fs::create_dir_all(&files_dir).map_err(|e| format!("创建快照目录失败: {e}"))?;
+
+    let mut entries = Vec::new();
+    for (idx, filename) in filenames.iter().enumerate() {
+        if !crate::fsutil::is_safe_filename(filename) {
+            continue;
+        }
+        let Some(record) = records.iter().find(|r| r.filename == *filename) else {
+            continue;
+        };
+        let active = src_dir.join(filename);
+        let disabled = src_dir.join(format!("{filename}.disabled"));
+        let (disk_path, disk_filename) = if active.is_file() {
+            (active, filename.clone())
+        } else if disabled.is_file() {
+            (disabled, format!("{filename}.disabled"))
+        } else {
+            continue;
+        };
+
+        let backed_up_file = format!("{idx}_{disk_filename}");
+        let dst = files_dir.join(&backed_up_file);
+        if let Err(e) = fs::copy(&disk_path, &dst) {
+            let _ = fs::remove_dir_all(&snap_dir);
+            return Err(format!("备份旧文件 {disk_filename} 失败: {e}"));
+        }
+        entries.push(SnapshotEntry {
+            record: record.clone(),
+            disk_filename,
+            backed_up_file,
+        });
+    }
+
+    if entries.is_empty() {
+        let _ = fs::remove_dir_all(&snap_dir);
+        return Err("未找到可备份的本地内容文件".into());
+    }
+
+    let manifest = ContentSnapshotManifest {
+        id: id.clone(),
+        created_at,
+        kind: kind.to_string(),
+        entries,
+    };
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::write(snap_dir.join("manifest.json"), json) {
+        let _ = fs::remove_dir_all(&snap_dir);
+        return Err(format!("写入快照清单失败: {e}"));
+    }
+
+    prune_old_snapshots(&root);
+    Ok(to_meta(&manifest))
+}
+
+pub fn list_snapshots(
+    state: &AppState,
+    instance_id: &str,
+    kind: &str,
+) -> Result<Vec<ContentSnapshotMeta>, String> {
+    let root = snapshots_root(state, instance_id, kind);
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let rd = fs::read_dir(&root).map_err(|e| format!("读取快照目录失败: {e}"))?;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let manifest_path = path.join("manifest.json");
+        let Ok(raw) = fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<ContentSnapshotManifest>(&raw) else {
+            continue;
+        };
+        out.push(to_meta(&manifest));
+    }
+    out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(out)
+}
+
+pub fn rollback_snapshot(
+    state: &AppState,
+    instance_id: &str,
+    kind: &str,
+    snapshot_id: &str,
+) -> Result<RollbackResult, String> {
+    if !crate::fsutil::is_safe_filename(snapshot_id) {
+        return Err("非法的快照 ID".into());
+    }
+    let _files = state.jobs.reserve_game_files(instance_id)?;
+    let snap_dir = snapshots_root(state, instance_id, kind).join(snapshot_id);
+    let manifest_raw = fs::read_to_string(snap_dir.join("manifest.json"))
+        .map_err(|e| format!("读取快照清单失败: {e}"))?;
+    let manifest: ContentSnapshotManifest =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("解析快照清单失败: {e}"))?;
+    let target_dir = content_dir(state, instance_id, kind);
+    fs::create_dir_all(&target_dir).map_err(|e| format!("创建内容目录失败: {e}"))?;
+
+    let files_dir = snap_dir.join("files");
+    for entry in &manifest.entries {
+        if !files_dir.join(&entry.backed_up_file).is_file() {
+            return Err(format!("快照文件缺失: {}", entry.backed_up_file));
+        }
+    }
+
+    let mut restored_count = 0usize;
+    crate::instances::edit_instance(state, instance_id, |inst| {
+        let list = crate::instances::content_records_mut(inst, kind);
+        for entry in &manifest.entries {
+            // 找到当前可能已被更新替换掉的记录（优先按 source + project_id 匹配，否则按 filename）
+            let current_idx = list.iter().position(|r| {
+                if let (Some(pid), Some(cur_pid)) = (&entry.record.project_id, &r.project_id) {
+                    r.source == entry.record.source && cur_pid == pid
+                } else {
+                    r.filename == entry.record.filename
+                }
+            });
+
+            if let Some(idx) = current_idx {
+                let cur = &list[idx];
+                let _ = fs::remove_file(target_dir.join(&cur.filename));
+                let _ = fs::remove_file(target_dir.join(format!("{}.disabled", cur.filename)));
+                list[idx] = entry.record.clone();
+            } else {
+                list.push(entry.record.clone());
+            }
+
+            // 清理目标位置可能残留的同名文件再恢复
+            let _ = fs::remove_file(target_dir.join(&entry.record.filename));
+            let _ = fs::remove_file(target_dir.join(format!("{}.disabled", entry.record.filename)));
+            let src_file = files_dir.join(&entry.backed_up_file);
+            let dst_file = target_dir.join(&entry.disk_filename);
+            fs::copy(&src_file, &dst_file)
+                .map_err(|e| format!("恢复文件 {} 失败: {e}", entry.disk_filename))?;
+            restored_count += 1;
+        }
+        Ok(true)
+    })?;
+
+    let _ = fs::remove_dir_all(&snap_dir);
+    Ok(RollbackResult {
+        restored_count,
+        snapshot_id: snapshot_id.to_string(),
+    })
+}
+
+pub fn delete_snapshot(
+    state: &AppState,
+    instance_id: &str,
+    kind: &str,
+    snapshot_id: &str,
+) -> Result<(), String> {
+    if !crate::fsutil::is_safe_filename(snapshot_id) {
+        return Err("非法的快照 ID".into());
+    }
+    let snap_dir = snapshots_root(state, instance_id, kind).join(snapshot_id);
+    if snap_dir.is_dir() {
+        fs::remove_dir_all(&snap_dir).map_err(|e| format!("删除快照失败: {e}"))?;
+    }
+    Ok(())
+}
