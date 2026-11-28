@@ -305,6 +305,8 @@ pub async fn launch_game(
     let inst_dir = ctx.instance_dir.clone();
     let auto_world = ctx.world.clone();
     let auto_game_version = Some(instance.mc_version.clone());
+    let auto_backup_on_exit = instance.auto_backup_on_exit;
+    let launch_started_at = crate::util::now_secs();
     tauri::async_runtime::spawn(async move {
         let outcome = stream_output(&app2, child, logs_dir.clone(), inst_id.clone(), &lease.cancel).await;
         // 累计游玩时长：进程退出（含强杀）都会走到这里；写入完成后再发 exited
@@ -335,7 +337,7 @@ pub async fn launch_game(
             }
         }
         // 云存档自动同步：从某个世界启动且该世界开启了自动同步时，退出后上传
-        if let Some(world) = auto_world {
+        if let Some(world) = auto_world.clone() {
             let st = app2.state::<AppState>();
             let gv = auto_game_version.clone().unwrap_or_default();
             if let Err(e) =
@@ -349,6 +351,51 @@ pub async fn launch_game(
                         "line": format!("[云同步] 自动上传失败: {e}"),
                     }),
                 );
+            }
+        }
+        // 本地存档自动备份：实例开启了「退出后自动备份」且游戏正常退出时，为本次游玩过的世界创建快照
+        if auto_backup_on_exit && !stopped && outcome == Some(0) {
+            let app_bk = app2.clone();
+            let iid_bk = inst_id.clone();
+            let aw_bk = auto_world.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let st = app_bk.state::<AppState>();
+                crate::world_backup::auto_backup_after_exit(
+                    st.inner(),
+                    &iid_bk,
+                    aw_bk.as_deref(),
+                    launch_started_at,
+                )
+            })
+            .await;
+            match res {
+                Ok(Ok(worlds)) if !worlds.is_empty() => {
+                    let _ = app2.emit(
+                        "world-backup://auto-done",
+                        serde_json::json!({ "instanceId": inst_id, "worlds": worlds }),
+                    );
+                }
+                Ok(Err(e)) => {
+                    let _ = app2.emit(
+                        "launch://log",
+                        serde_json::json!({
+                            "instanceId": inst_id,
+                            "stream": "err",
+                            "line": format!("[自动备份] 本地存档备份失败: {e}"),
+                        }),
+                    );
+                }
+                Err(e) => {
+                    let _ = app2.emit(
+                        "launch://log",
+                        serde_json::json!({
+                            "instanceId": inst_id,
+                            "stream": "err",
+                            "line": format!("[自动备份] 任务异常: {e}"),
+                        }),
+                    );
+                }
+                _ => {}
             }
         }
     });

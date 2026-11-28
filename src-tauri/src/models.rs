@@ -328,6 +328,9 @@ pub struct Instance {
     /// 所属分组 id（None 表示未分组）
     #[serde(default)]
     pub group: Option<String>,
+    /// 游戏正常退出后是否自动为本次游玩过的本地存档创建备份
+    #[serde(default)]
+    pub auto_backup_on_exit: bool,
 }
 
 impl Default for Instance {
@@ -363,6 +366,7 @@ impl Default for Instance {
             is_symlink: false,
             source_path: None,
             group: None,
+            auto_backup_on_exit: false,
         }
     }
 }

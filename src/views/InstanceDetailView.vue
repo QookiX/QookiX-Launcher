@@ -39,6 +39,7 @@ import {
   IconBox,
   IconCamera,
   IconCheck,
+  IconClock,
   IconDownload,
   IconExternal,
   IconFile,
@@ -568,6 +569,9 @@ watch(
           <button v-if="contentRef?.updatesCount" class="mini-btn icon-only" :title="t('instanceContent.updateAll')" :disabled="contentRef?.updatingAll" @click="contentRef?.updateAll()">
             <IconDownload />
             <span class="upd-n">{{ contentRef?.updatesCount }}</span>
+          </button>
+          <button v-if="contentRef?.snapshotsCount" class="mini-btn icon-only" :title="t('instanceContent.snapshotHistory')" @click="contentRef?.openSnapshots()">
+            <IconClock />
           </button>
           <button class="mini-btn icon-only" :title="t('instanceDetail.checkUpdates')" :disabled="contentRef?.checkingUpdates" @click="contentRef?.checkUpdates()">
             <IconRefresh />

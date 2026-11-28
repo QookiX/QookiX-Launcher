@@ -1,10 +1,12 @@
 {
   "name": "qookix-launcher",
   "private": true,
-  "version": "0.22.1",
+  "version": "0.22.2",
   "license": "GPL-3.0-only",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/weimosheng/QookiX-Launcher.git"

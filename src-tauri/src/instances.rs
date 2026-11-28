@@ -216,6 +216,9 @@ pub fn update_instance(state: &AppState, patch: serde_json::Value) -> Result<Ins
             }
             inst.group = gid;
         }
+        if let Some(v) = patch.get("auto_backup_on_exit").and_then(|v| v.as_bool()) {
+            inst.auto_backup_on_exit = v;
+        }
         Ok(true)
     })
 }

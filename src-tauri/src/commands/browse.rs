@@ -966,3 +966,44 @@ pub fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }
 
+#[tauri::command]
+pub async fn create_content_snapshot(
+    state: State<'_, AppState>,
+    instance_id: String,
+    kind: String,
+    filenames: Vec<String>,
+) -> Result<crate::content_snapshot::ContentSnapshotMeta, String> {
+    let app_root = state.root.clone();
+    let _ = app_root;
+    crate::content_snapshot::create_snapshot(&state, &instance_id, &kind, filenames)
+}
+
+#[tauri::command]
+pub async fn list_content_snapshots(
+    state: State<'_, AppState>,
+    instance_id: String,
+    kind: String,
+) -> Result<Vec<crate::content_snapshot::ContentSnapshotMeta>, String> {
+    crate::content_snapshot::list_snapshots(&state, &instance_id, &kind)
+}
+
+#[tauri::command]
+pub async fn rollback_content_snapshot(
+    state: State<'_, AppState>,
+    instance_id: String,
+    kind: String,
+    snapshot_id: String,
+) -> Result<crate::content_snapshot::RollbackResult, String> {
+    crate::content_snapshot::rollback_snapshot(&state, &instance_id, &kind, &snapshot_id)
+}
+
+#[tauri::command]
+pub async fn delete_content_snapshot(
+    state: State<'_, AppState>,
+    instance_id: String,
+    kind: String,
+    snapshot_id: String,
+) -> Result<(), String> {
+    crate::content_snapshot::delete_snapshot(&state, &instance_id, &kind, &snapshot_id)
+}
+

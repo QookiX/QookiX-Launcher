@@ -5,8 +5,11 @@
 //! 正版验证（Minecraft 使用准则禁止规避正版验证）。启动游戏仍走启动器
 //! 既有的微软 / 离线 / 皮肤站账号体系。
 //!
-//! 正式构建通过 QookiX 服务中转授权码，桌面端只持有一次性交接码及验证值。
-//! 已保存的用户令牌仍按原方式访问拾木空间 API，过期后重新授权。
+//! 流程（与官方《第三方应用接入文档》一致）：
+//! 1. `shimu_oauth_start` 生成带 `state` 的授权页地址，前端用系统浏览器打开；
+//! 2. 用户在浏览器里点「允许」，站点 302 回 `qookix://oauth/callback?code=..&state=..`；
+//! 3. deep-link 插件把回调交给 JS，JS 调 `shimu_oauth_complete(code, state)`；
+//! 4. 后端用授权码换 `access_token`，再拉 `getInfo` 补齐资料，落盘。
 
 use crate::state::AppState;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -34,6 +37,16 @@ pub const ERR_NOT_LOGGED_IN: &str = "__shimu_not_logged_in__";
 /// token 过期 / 被服务端拒绝（前端据此引导重新授权）
 pub const ERR_EXPIRED: &str = "__shimu_expired__";
 
+/// 编译期注入的 client_id / client_secret（`SHIMU_CLIENT_ID` / `SHIMU_CLIENT_SECRET`）
+pub const BUILTIN_CLIENT_ID: &str = match option_env!("SHIMU_CLIENT_ID") {
+    Some(v) => v,
+    None => "",
+};
+pub const BUILTIN_CLIENT_SECRET: &str = match option_env!("SHIMU_CLIENT_SECRET") {
+    Some(v) => v,
+    None => "",
+};
+
 // ---------------------------------------------------------------------------
 // 登录态
 // ---------------------------------------------------------------------------
@@ -42,7 +55,6 @@ pub const ERR_EXPIRED: &str = "__shimu_expired__";
 #[derive(Clone, Default)]
 pub struct ShimuAuth {
     generation: uuid::Uuid,
-    broker_verifier: Option<String>,
     /// 待回调校验的 (state, 过期时间戳)
     pub pending_state: Option<(String, u64)>,
     pub access_token: Option<String>,
@@ -113,8 +125,6 @@ pub fn load_saved(root: &std::path::Path) -> ShimuAuth {
         .unwrap_or_default();
     ShimuAuth {
         generation: uuid::Uuid::new_v4(),
-        broker_verifier: v.get("broker_verifier").and_then(Value::as_str)
-            .and_then(|encoded| crate::secret::unprotect(encoded).ok()),
         pending_state: v
             .get("pending_state")
             .and_then(|s| s.as_str())
@@ -145,7 +155,6 @@ fn save_auth(state: &AppState, auth: &ShimuAuth) -> Result<(), String> {
             Some(t) => crate::secret::protect(t)?,
             None => String::new(),
         },
-        "broker_verifier": auth.broker_verifier.as_deref().map(crate::secret::protect).transpose()?,
         "expires_at": auth.expires_at,
         "pending_state": auth.pending_state.as_ref().map(|(s, _)| s.clone()),
         "pending_expires": auth.pending_state.as_ref().map(|(_, e)| *e),
@@ -166,19 +175,33 @@ fn clear_session(state: &AppState, request: Option<&RequestAuth>) -> Result<(), 
     } else {
         None
     };
-    let broker_verifier = pending_state.as_ref().and(auth.broker_verifier.clone());
-    let next = ShimuAuth { generation: uuid::Uuid::new_v4(), pending_state, broker_verifier, ..Default::default() };
+    let next = ShimuAuth { generation: uuid::Uuid::new_v4(), pending_state, ..Default::default() };
     save_auth(state, &next)?;
     *auth = next;
     Ok(())
 }
 
-fn development_credentials(state: &AppState) -> Option<(String, String)> {
-    if !cfg!(debug_assertions) { return None; }
-    let settings = state.settings();
-    let id = settings.shimu_client_id.trim();
-    let secret = settings.shimu_client_secret.as_deref()?.trim();
-    (!id.is_empty() && !secret.is_empty()).then(|| (id.to_owned(), secret.to_owned()))
+pub fn effective_client_id(state: &AppState) -> String {
+    let user = state.settings().shimu_client_id.trim().to_string();
+    if !user.is_empty() {
+        return user;
+    }
+    BUILTIN_CLIENT_ID.trim().to_string()
+}
+
+pub fn effective_client_secret(state: &AppState) -> String {
+    let user = state
+        .settings
+        .read()
+        .unwrap()
+        .shimu_client_secret
+        .clone()
+        .unwrap_or_default();
+    let user = user.trim().to_string();
+    if !user.is_empty() {
+        return user;
+    }
+    BUILTIN_CLIENT_SECRET.trim().to_string()
 }
 
 fn current_token(state: &AppState) -> Result<RequestAuth, String> {
@@ -302,9 +325,7 @@ async fn post_for_request(state: &AppState, path: &str, request: &RequestAuth) -
 /// 仅开发构建允许测试接入。
 #[tauri::command]
 pub fn shimu_config(app_state: tauri::State<'_, AppState>) -> Value {
-    let dev = development_credentials(&app_state);
-    let broker = crate::oauth_broker::shimu_broker().is_some();
-    let client_id = if cfg!(debug_assertions) { app_state.settings().shimu_client_id.clone() } else { String::new() };
+    let client_id = effective_client_id(&app_state);
     json!({
         "host": HOST,
         "base": BASE,
@@ -312,8 +333,8 @@ pub fn shimu_config(app_state: tauri::State<'_, AppState>) -> Value {
         "redirectUri": REDIRECT_URI,
         "scope": SCOPE,
         "clientId": client_id,
-        "configured": broker || dev.is_some(),
-        "secretConfigured": dev.is_some(),
+        "configured": !client_id.is_empty(),
+        "secretConfigured": !effective_client_secret(&app_state).is_empty(),
         "devMode": cfg!(debug_assertions),
         "downloadDir": app_state.root.join("shimu").to_string_lossy(),
     })
@@ -329,7 +350,11 @@ pub fn shimu_set_credentials(
     client_secret: Option<String>,
 ) -> Result<Value, String> {
     if !cfg!(debug_assertions) {
-        return Err("正式构建通过 QookiX 服务授权".into());
+        return Err(
+            "正式构建不允许在客户端设置接入凭证，请在打包时注入 \
+             SHIMU_CLIENT_ID / SHIMU_CLIENT_SECRET"
+                .into(),
+        );
     }
     let mut patch = serde_json::json!({ "shimu_client_id": client_id });
     if let Some(secret) = client_secret.filter(|value| !value.trim().is_empty()) {
@@ -341,33 +366,32 @@ pub fn shimu_set_credentials(
 
 /// 第一步：生成授权页地址（前端用系统浏览器打开）
 #[tauri::command]
-pub async fn shimu_oauth_start(app_state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    let broker = crate::oauth_broker::shimu_broker();
-    let dev = development_credentials(&app_state);
-    if broker.is_none() && dev.is_none() {
-        return Err("拾木空间授权服务尚未配置".into());
+pub fn shimu_oauth_start(app_state: tauri::State<'_, AppState>) -> Result<Value, String> {
+    let client_id = effective_client_id(&app_state);
+    if client_id.is_empty() {
+        return Err(if cfg!(debug_assertions) {
+            "尚未配置拾木空间 client_id：请在登录窗口的「接入设置」里填写，\
+             或用 SHIMU_CLIENT_ID 重新构建"
+                .to_string()
+        } else {
+            "当前版本未内置拾木空间接入凭证，无法完成登录".to_string()
+        });
     }
     let state = uuid::Uuid::new_v4().simple().to_string();
-    let verifier = broker.as_ref().map(|_| crate::oauth_broker::verifier());
     {
         let mut auth = app_state.shimu.lock().unwrap();
         let mut next = auth.clone();
         next.pending_state = Some((state.clone(), crate::util::now_secs() + STATE_TTL));
-        next.broker_verifier = verifier.clone();
         next.generation = uuid::Uuid::new_v4();
         save_auth(&app_state, &next)?;
         *auth = next;
     }
-    let url = match (broker, verifier, dev) {
-        (Some(base), Some(verifier), _) => crate::oauth_broker::start(&app_state, &base, &state, &verifier).await?,
-        (_, _, Some((client_id, _))) => format!(
-            "{HOST}/oauth/authorize?client_id={}&redirect_uri={}&scope={}&state={state}",
-            utf8_percent_encode(&client_id, NON_ALPHANUMERIC),
-            utf8_percent_encode(REDIRECT_URI, NON_ALPHANUMERIC),
-            utf8_percent_encode(SCOPE, NON_ALPHANUMERIC),
-        ),
-        _ => return Err("拾木空间授权服务尚未配置".into()),
-    };
+    let url = format!(
+        "{HOST}/oauth/authorize?client_id={}&redirect_uri={}&scope={}&state={state}",
+        utf8_percent_encode(&client_id, NON_ALPHANUMERIC),
+        utf8_percent_encode(REDIRECT_URI, NON_ALPHANUMERIC),
+        utf8_percent_encode(SCOPE, NON_ALPHANUMERIC),
+    );
     app_state.shimu.lock().unwrap().check_callback(&state)?;
     Ok(json!({ "url": url, "state": state, "redirectUri": REDIRECT_URI }))
 }
@@ -384,30 +408,33 @@ pub async fn shimu_oauth_complete(
         return Err("授权码为空".into());
     }
     // state 必须与发起时一致（防 CSRF / 回调来源校验）
-    let verifier = {
-        let auth = app_state.shimu.lock().unwrap();
-        auth.check_callback(&state)?;
-        auth.broker_verifier.clone()
-    };
-    let v = if let Some(verifier) = verifier {
-        let broker = crate::oauth_broker::shimu_broker().ok_or("拾木空间授权服务尚未配置")?;
-        crate::oauth_broker::complete(&app_state, &broker, &state, &code, &verifier).await?
-    } else {
-        let (client_id, client_secret) = development_credentials(&app_state)
-            .ok_or("此授权需要重新发起，请通过浏览器授权")?;
-        let response = crate::settings::oauth_http_client(&app_state).post(format!("{BASE}/api/oauth/token"))
-            .form(&[
-                ("code", code.as_str()), ("client_id", client_id.as_str()),
-                ("client_secret", client_secret.as_str()), ("redirect_uri", REDIRECT_URI),
-            ]).send().await.map_err(|err| format!("换取访问令牌失败: {err}"))?;
-        let status = response.status();
-        let bytes = crate::util::read_response_limited(response, 128 * 1024).await?;
-        let data: Value = serde_json::from_slice(&bytes).map_err(|_| "访问令牌响应格式无效")?;
-        if !status.is_success() || data.get("code").and_then(Value::as_i64).unwrap_or(200) != 200 {
-            return Err(data.get("msg").and_then(Value::as_str).unwrap_or("换取访问令牌失败").to_owned());
-        }
-        data
-    };
+    app_state.shimu.lock().unwrap().check_callback(&state)?;
+    let client_id = effective_client_id(&app_state);
+    let client_secret = effective_client_secret(&app_state);
+    if client_id.is_empty() || client_secret.is_empty() {
+        return Err("未配置拾木空间 client_id 或 client_secret".into());
+    }
+    let response = crate::settings::oauth_http_client(&app_state)
+        .post(format!("{BASE}/api/oauth/token"))
+        .form(&[
+            ("code", code.as_str()),
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+        ])
+        .send()
+        .await
+        .map_err(|err| format!("换取访问令牌失败: {err}"))?;
+    let status = response.status();
+    let bytes = crate::util::read_response_limited(response, 128 * 1024).await?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| "访问令牌响应格式无效")?;
+    if !status.is_success() || v.get("code").and_then(Value::as_i64).unwrap_or(200) != 200 {
+        return Err(v
+            .get("msg")
+            .and_then(Value::as_str)
+            .unwrap_or("换取访问令牌失败")
+            .to_owned());
+    }
     let token = v
         .get("access_token")
         .and_then(|t| t.as_str())
@@ -428,7 +455,6 @@ pub async fn shimu_oauth_complete(
     let next = ShimuAuth {
         generation: uuid::Uuid::new_v4(),
         pending_state: None,
-        broker_verifier: None,
         access_token: Some(token),
         expires_at,
         user: user.clone(),

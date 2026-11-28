@@ -205,7 +205,8 @@ jobs:
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
           # 拾木空间（投影库）OAuth 凭证：编译期注入，正式包里不留用户可填入口
-          SHIMU_OAUTH_BROKER_PATH: ${{ vars.SHIMU_OAUTH_BROKER_PATH }}
+          SHIMU_CLIENT_ID: ${{ secrets.SHIMU_CLIENT_ID }}
+          SHIMU_CLIENT_SECRET: ${{ secrets.SHIMU_CLIENT_SECRET }}
           # LittleSkin OAuth2（Yggdrasil Connect）凭证：编译期注入，回调地址 qookix://oauth/littleskin/callback
           LITTLESKIN_DEVICE_CLIENT_ID: ${{ vars.LITTLESKIN_DEVICE_CLIENT_ID }}
           # Only point at a pfx when one was actually decoded; an unconditional

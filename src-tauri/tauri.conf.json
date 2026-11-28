@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QookiX Launcher",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "identifier": "cn.swkj1.qookix-launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -27,14 +27,20 @@
       "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: https: http:; font-src 'self' data:; connect-src ipc: http://ipc.localhost asset: http://asset.localhost https://asset.localhost; object-src 'none'; base-uri 'self'",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$LOCALAPPDATA/**", "$TEMP/**"]
+        "scope": [
+          "$APPDATA/**",
+          "$LOCALAPPDATA/**",
+          "$TEMP/**"
+        ]
       }
     }
   },
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["qookix"]
+        "schemes": [
+          "qookix"
+        ]
       }
     },
     "updater": {
@@ -66,7 +72,10 @@
         "installMode": "currentUser",
         "template": "nsis/installer.nsi",
         "installerHooks": "nsis/hooks.nsi",
-        "languages": ["English", "SimpChinese"],
+        "languages": [
+          "English",
+          "SimpChinese"
+        ],
         "displayLanguageSelector": false,
         "sidebarImage": "nsis/sidebar.bmp",
         "headerImage": "nsis/header.bmp"

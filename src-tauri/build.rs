@@ -49,7 +49,8 @@ fn main() {
     for key in [
         "MS_CLIENT_ID",
         "CURSEFORGE_API_KEY",
-        "SHIMU_OAUTH_BROKER_PATH",
+        "SHIMU_CLIENT_ID",
+        "SHIMU_CLIENT_SECRET",
         "LITTLESKIN_DEVICE_CLIENT_ID",
         "QOOKIX_BUCKET_UPDATE_URL",
         "QOOKIX_GITHUB_REPOSITORY",

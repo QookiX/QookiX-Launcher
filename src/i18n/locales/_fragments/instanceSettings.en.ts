@@ -44,4 +44,7 @@ export default {
   resolutionHeightPlaceholder: "Height, e.g. 1080",
   iconTitle: "Instance icon",
   selectIcon: "Choose icon",
+  autoBackupTitle: "Post-exit automation",
+  autoBackupLabel: "Auto-backup local worlds on normal exit",
+  autoBackupHint: "Automatically creates a local zip backup for worlds played in the session (keeps up to 5 auto-backups per world).",
 };

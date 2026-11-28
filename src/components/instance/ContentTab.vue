@@ -29,6 +29,7 @@ import {
 } from "../icons";
 import type {
   ContentItem,
+  ContentSnapshotMeta,
   DependencyReport,
   MissingDependency,
   ProjectVersion,
@@ -142,11 +143,64 @@ async function applyUpdate(u: UpdateInfo) {
 }
 
 const updatingAll = ref(false);
+const snapshots = ref<ContentSnapshotMeta[]>([]);
+const snapshotsCount = computed(() => snapshots.value.length);
+const snapshotShow = ref(false);
+const rollingBackId = ref<string | null>(null);
+
+async function loadSnapshots() {
+  try {
+    snapshots.value = await api.listContentSnapshots(props.instanceId, props.kind);
+  } catch {
+    snapshots.value = [];
+  }
+}
+
+function openSnapshots() {
+  void loadSnapshots();
+  snapshotShow.value = true;
+}
+
+async function rollbackSnapshot(id: string) {
+  if (rollingBackId.value) return;
+  rollingBackId.value = id;
+  try {
+    const res = await api.rollbackContentSnapshot(props.instanceId, props.kind, id);
+    message.success(t("instanceContent.rollbackSuccess", { count: res.restored_count }));
+    await Promise.all([loadContent(), loadSnapshots(), instances.load()]);
+    if (!snapshots.value.length) snapshotShow.value = false;
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    rollingBackId.value = null;
+  }
+}
+
+async function removeSnapshot(id: string) {
+  try {
+    await api.deleteContentSnapshot(props.instanceId, props.kind, id);
+    message.success(t("instanceContent.snapshotDeleted"));
+    await loadSnapshots();
+  } catch (e) {
+    message.error(String(e));
+  }
+}
 async function updateAll() {
   const list = Object.values(updates.value);
   if (!list.length) return;
   updatingAll.value = true;
   try {
+    try {
+      await api.createContentSnapshot(
+        props.instanceId,
+        props.kind,
+        list.map((u) => u.filename),
+      );
+      message.info(t("instanceContent.snapshotCreated", { count: list.length }));
+      void loadSnapshots();
+    } catch (e) {
+      message.warning(String(e));
+    }
     for (const u of list) await applyUpdate(u);
     message.success(t("instanceContent.allAddedToQueue", { count: list.length }));
   } finally {
@@ -398,6 +452,7 @@ function onDocMouseDown(e: MouseEvent) {
 let unlistenUpdate: UnlistenFn | null = null;
 let unlistenIdentify: UnlistenFn | null = null;
 onMounted(async () => {
+  void loadSnapshots();
   document.addEventListener("mousedown", onDocMouseDown);
   await loadContent();
   try {
@@ -461,7 +516,7 @@ watch(
   () => instances.get(props.instanceId),
   () => loadContent()
 );
-watch(() => props.kind, () => loadContent());
+watch(() => props.kind, () => { loadContent(); void loadSnapshots(); });
 
 const updatesCount = computed(() => Object.keys(updates.value).length);
 
@@ -475,6 +530,8 @@ defineExpose({
   checkingDeps,
   updateAll,
   updatingAll,
+  snapshotsCount,
+  openSnapshots,
 });
 </script>
 
@@ -532,6 +589,45 @@ defineExpose({
     </NModal>
 
     <!-- 搜索过滤：仅在列表非空时显示 -->
+    <NModal v-model:show="snapshotShow">
+      <div class="dep-dialog glass">
+        <div class="dep-head">
+          <h4>{{ t("instanceContent.snapshotTitle") }}</h4>
+          <button class="x" :title="t('instanceContent.close')" @click="snapshotShow = false"><IconClose /></button>
+        </div>
+        <p class="dep-sub">{{ t("instanceContent.snapshotDesc") }}</p>
+
+        <div v-if="!snapshots.length" class="dep-sub">{{ t("instanceContent.snapshotEmpty") }}</div>
+        <div v-else class="dep-section">
+          <div v-for="snap in snapshots" :key="snap.id" class="dep-row">
+            <div class="dep-info">
+              <div class="dep-id">{{ new Date(snap.created_at * 1000).toLocaleString() }}</div>
+              <div class="dep-by">
+                {{ t("instanceContent.snapshotItemCount", { count: snap.count }) }}：
+                {{ snap.items.slice(0, 4).map((it) => it.version ? `${it.name} (${it.version})` : it.name).join(t("instanceContent.listSeparator")) }}{{ snap.items.length > 4 ? "…" : "" }}
+              </div>
+            </div>
+            <div class="dep-actions">
+              <button
+                class="qx-btn qx-btn--primary"
+                :disabled="rollingBackId !== null"
+                @click="rollbackSnapshot(snap.id)"
+              >
+                {{ rollingBackId === snap.id ? t("instanceContent.rollingBack") : t("instanceContent.rollback") }}
+              </button>
+              <button
+                class="icon-btn danger"
+                :title="t('instanceContent.deleteSnapshot')"
+                :disabled="rollingBackId !== null"
+                @click="removeSnapshot(snap.id)"
+              >
+                <IconTrash />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </NModal>
     <NInput
       v-if="contentItems.length > 3"
       v-model:value="filterText"

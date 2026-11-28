@@ -8,10 +8,12 @@ import type {
   CacheClearResult,
   CloudSnapshot,
   ContentItem,
+  ContentSnapshotMeta,
   CrashAIAnalysis,
   CrashDiagnosis,
   DependencyReport,
   ResolvedMissingMod,
+  RollbackResult,
   Instance,
   InstanceGroup,
   JavaInfo,
@@ -648,6 +650,14 @@ export const api = {
     ),
   reconcileContent: (instanceId: string, kind: string) =>
     invoke<string[]>("reconcile_content", { instanceId, kind }),
+  createContentSnapshot: (instanceId: string, kind: string, filenames: string[]) =>
+    invoke<ContentSnapshotMeta>("create_content_snapshot", { instanceId, kind, filenames }),
+  listContentSnapshots: (instanceId: string, kind: string) =>
+    invoke<ContentSnapshotMeta[]>("list_content_snapshots", { instanceId, kind }),
+  rollbackContentSnapshot: (instanceId: string, kind: string, snapshotId: string) =>
+    invoke<RollbackResult>("rollback_content_snapshot", { instanceId, kind, snapshotId }),
+  deleteContentSnapshot: (instanceId: string, kind: string, snapshotId: string) =>
+    invoke<void>("delete_content_snapshot", { instanceId, kind, snapshotId }),
   identifyContent: (instanceId: string, kind: string) =>
     invoke<void>("identify_content", { instanceId, kind }),
   toggleContentEnabled: (instanceId: string, kind: string, filename: string, enabled: boolean) =>

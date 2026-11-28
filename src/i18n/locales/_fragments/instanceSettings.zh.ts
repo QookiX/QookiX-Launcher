@@ -44,4 +44,7 @@ export default {
   resolutionHeightPlaceholder: "高，如 1080",
   iconTitle: "实例图标",
   selectIcon: "选择图标",
+  autoBackupTitle: "退出后自动化",
+  autoBackupLabel: "游戏正常退出后自动备份本地存档",
+  autoBackupHint: "仅对本次游玩过（存档修改时间变化）的世界创建本地快照，最多保留最近 5 份自动备份。",
 };

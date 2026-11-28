@@ -8,24 +8,36 @@ import { api } from "../api";
 import { fmtDuration } from "../utils/format";
 import type { PlaytimeStats } from "../types";
 import { useI18n } from "vue-i18n";
+import { NButton } from "naive-ui";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const stats = ref<PlaytimeStats | null>(null);
 const loading = ref(false);
+const loadFailed = ref(false);
+const showDetails = ref(false);
 
-onMounted(async () => {
+async function refreshStats() {
+  if (loading.value) return;
   loading.value = true;
+  loadFailed.value = false;
   try {
     stats.value = await api.playtimeStats();
   } catch {
-    stats.value = null;
+    loadFailed.value = true;
   } finally {
     loading.value = false;
   }
-});
+}
 
-const top3 = computed(() => (stats.value?.byInstance ?? []).filter((i) => i.seconds > 0).slice(0, 3));
+onMounted(refreshStats);
+
+const playedInstances = computed(() => (stats.value?.byInstance ?? []).filter((i) => i.seconds > 0 || i.lastPlayed != null));
+const top3 = computed(() => playedInstances.value.filter((i) => i.seconds > 0).slice(0, 3));
+const lastPlayedFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
+  dateStyle: "medium",
+  timeStyle: "short",
+}));
 
 /** 近 30 天柱高（0~1），按最大值归一 */
 const bars = computed(() => {
@@ -50,7 +62,7 @@ function dayLabel(day: number): string {
   <div class="pt-card glass">
     <div class="pt-total">
       <div class="pt-label">{{ t("playtimeCard.totalLabel") }}</div>
-      <div class="pt-value">{{ loading ? "…" : fmtDuration(stats?.totalSeconds ?? 0) }}</div>
+      <div class="pt-value">{{ !stats && loading ? "…" : !stats && loadFailed ? "—" : fmtDuration(stats?.totalSeconds ?? 0) }}</div>
     </div>
     <div v-if="bars.length" class="pt-chart" :title="t('playtimeCard.chartTitle')">
       <div class="pt-bars">
@@ -77,6 +89,34 @@ function dayLabel(day: number): string {
         </div>
       </div>
     </div>
+    <NButton size="small" secondary :aria-expanded="showDetails" @click="showDetails = !showDetails">
+      {{ t(showDetails ? "playtimeCard.hideDetails" : "playtimeCard.showDetails") }}
+    </NButton>
+    <section v-if="showDetails" class="pt-details" :aria-label="t('playtimeCard.showDetails')">
+      <div class="pt-details-header">
+        <NButton size="small" :loading="loading" @click="refreshStats">
+          {{ t("playtimeCard.refresh") }}
+        </NButton>
+        <span v-if="loadFailed" role="status">{{ t("playtimeCard.loadFailed") }}</span>
+      </div>
+      <p v-if="stats && !playedInstances.length">{{ t("playtimeCard.empty") }}</p>
+      <table v-if="playedInstances.length">
+        <thead>
+          <tr>
+            <th scope="col">{{ t("playtimeCard.instance") }}</th>
+            <th scope="col">{{ t("playtimeCard.totalLabel") }}</th>
+            <th scope="col">{{ t("playtimeCard.lastPlayed") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="instance in playedInstances" :key="instance.id">
+            <th scope="row">{{ instance.name }}</th>
+            <td>{{ fmtDuration(instance.seconds) }}</td>
+            <td>{{ instance.lastPlayed == null ? "—" : lastPlayedFormatter.format(instance.lastPlayed * 1000) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
   </div>
 </template>
 
@@ -161,5 +201,34 @@ function dayLabel(day: number): string {
 .pt-top-time {
   color: var(--text-3);
   flex-shrink: 0;
+}
+.pt-details {
+  flex: 1 0 100%;
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  font-size: var(--fs-sm);
+}
+.pt-details-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--text-2);
+}
+.pt-details table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+.pt-details th,
+.pt-details td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.pt-details tbody th {
+  font-weight: var(--fw-medium);
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { useFavoritesStore } from "../../stores/favorites";
-import { NModal, NSelect, NInput, useMessage, useDialog } from "naive-ui";
+import { NModal, NInput, useMessage, useDialog } from "naive-ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSettingsStore } from "../../stores/settings";
 import { useAccountsStore } from "../../stores/accounts";
@@ -12,7 +12,6 @@ import type { QookixTwoFactorStatus, QookixTwoFactorSetup } from "../../types";
 import ShimuLoginDialog from "../../components/ShimuLoginDialog.vue";
 import QookixLoginDialog from "../../components/QookixLoginDialog.vue";
 import FrpDialog from "../../components/FrpDialog.vue";
-import { useSkinRenderer } from "../../composables/useSkinRenderer";
 import { useI18n } from "vue-i18n";
 import { shimuErrorMessage, useShimuStore } from "../../stores/shimu";
 import { qookixErrorMessage, useQookixStore } from "../../stores/qookix";
@@ -322,99 +321,8 @@ watch(
   { immediate: true },
 );
 
-// ---- 我的皮肤（QookiX 账号自带托管，复用 SkinView 的渲染器）----
-const skinCanvas = ref<HTMLCanvasElement | null>(null);
-const skinFileRef = ref<HTMLInputElement | null>(null);
-const skinBusy = ref(false);
-const skinModel = ref<"classic" | "slim">("classic");
-const skinImage = ref("");
-const skinStatus = ref("approved");
-const skinReason = ref("");
-const skinRenderer = useSkinRenderer(skinCanvas);
 const qookixNickStatus = computed(() => qookixStore.user?.nickname_status ?? "approved");
 const qookixNickReason = computed(() => qookixStore.user?.nickname_review_reason ?? "");
-// 登录状态变化时补拉一次皮肤（onMounted 时可能还没登录）
-watch(
-  () => qookixStore.loggedIn,
-  (v) => {
-    if (v) void loadMySkin();
-  },
-  { immediate: true },
-);
-const skinModelOptions = computed(() => [
-  { label: t("qookix.skin.classic"), value: "classic" },
-  { label: t("qookix.skin.slim"), value: "slim" },
-]);
-
-async function loadMySkin() {
-  if (!qookixStore.loggedIn) return;
-  try {
-    const s = await api.qookixMySkin();
-    skinImage.value = s.skin || "";
-    skinStatus.value = s.status || "approved";
-    skinReason.value = s.reason || "";
-    skinModel.value = s.model === "slim" ? "slim" : "classic";
-    if (skinImage.value) {
-      await skinRenderer.loadSkinFromSrc(skinImage.value);
-      await skinRenderer.setModel(skinModel.value === "slim" ? "slim" : "default");
-    }
-  } catch {
-    // 没登录 / 没皮肤都当作「没有」，不打扰用户
-  }
-}
-
-function pickSkin() {
-  skinFileRef.value?.click();
-}
-
-async function onSkinFile(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  // 清空 value，否则选同一个文件不会再触发 change
-  input.value = "";
-  if (!file) return;
-  if (!file.name.toLowerCase().endsWith(".png")) {
-    message.warning(t("qookix.skin.hint"));
-    return;
-  }
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result ?? ""));
-    fr.onerror = () => reject(fr.error);
-    fr.readAsDataURL(file);
-  });
-  skinBusy.value = true;
-  try {
-    const s = await api.qookixUploadSkin(dataUrl, undefined, skinModel.value);
-    skinImage.value = s.skin || "";
-    skinStatus.value = s.status || "pending";
-    skinReason.value = s.reason || "";
-    if (skinImage.value) {
-      await skinRenderer.loadSkinFromSrc(skinImage.value);
-      await skinRenderer.setModel(skinModel.value === "slim" ? "slim" : "default");
-    }
-    message.success(t("qookix.skin.title"));
-  } catch (err) {
-    message.error(String(err));
-  } finally {
-    skinBusy.value = false;
-  }
-}
-
-async function clearSkin() {
-  skinBusy.value = true;
-  try {
-    await api.qookixClearSkin();
-    skinImage.value = "";
-    skinStatus.value = "approved";
-    skinReason.value = "";
-    message.success(t("qookix.skin.remove"));
-  } catch (e) {
-    message.error(String(e));
-  } finally {
-    skinBusy.value = false;
-  }
-}
 
 // ---- 配置云同步（Phase 3）----
 // 只同步白名单字段（内存/下载/外观/行为）+ 收藏；密钥与本机路径由 Rust 侧白名单挡掉。
@@ -579,35 +487,46 @@ watch(() => props.cloudOpen, (visible) => {
 
           <div class="acct-list">
             <!-- QookiX 账号（可选）：好友与联机房间目录 -->
-            <div class="acct-row">
-              <div class="acct-avatar acct-avatar-ph qk-avatar">
-                <img src="/app-icon.png" alt="" draggable="false" />
-              </div>
-              <div class="acct-info">
-                <div class="acct-name">
-                  <span>{{ t("qookix.title") }}</span>
-                  <span class="acct-badge" :class="qookixBadge">{{ qookixBadgeLabel }}</span>
-                  <span v-if="qookixMcVerified" class="acct-badge on">
-                    {{ t("qookix.mcVerified") }}
-                  </span>
-                  <span v-else-if="qookixMcName" class="acct-badge">
-                    {{ t("qookix.mcUnverified") }}
-                  </span>
-                  <span v-if="qookixNickStatus === 'pending'" class="acct-badge">
-                    {{ t("qookix.nicknamePending") }}
-                  </span>
-                  <span v-else-if="qookixNickStatus === 'rejected'" class="acct-badge">
-                    {{ t("qookix.nicknameRejected") }}
-                  </span>
+            <div class="acct-card">
+              <div class="acct-card-head">
+                <div class="acct-avatar acct-avatar-ph qk-avatar">
+                  <img src="/app-icon.png" alt="" draggable="false" />
                 </div>
-                <div class="acct-meta">{{ qookixMetaText }}</div>
-                <div v-if="qookixNickStatus !== 'approved'" class="hint">
-                  {{ t("qookix.nicknameReviewHint") }}
-                  <template v-if="qookixNickReason">（{{ qookixNickReason }}）</template>
+                <div class="acct-info">
+                  <div class="acct-name">
+                    <span>{{ t("qookix.title") }}</span>
+                    <span class="acct-badge" :class="qookixBadge">{{ qookixBadgeLabel }}</span>
+                    <span v-if="qookixMcVerified" class="acct-badge on">
+                      {{ t("qookix.mcVerified") }}
+                    </span>
+                    <span v-else-if="qookixMcName" class="acct-badge">
+                      {{ t("qookix.mcUnverified") }}
+                    </span>
+                    <span v-if="qookixNickStatus === 'pending'" class="acct-badge">
+                      {{ t("qookix.nicknamePending") }}
+                    </span>
+                    <span v-else-if="qookixNickStatus === 'rejected'" class="acct-badge">
+                      {{ t("qookix.nicknameRejected") }}
+                    </span>
+                  </div>
+                  <div class="acct-meta">{{ qookixMetaText }}</div>
+                  <div v-if="qookixNickStatus !== 'approved'" class="hint">
+                    {{ t("qookix.nicknameReviewHint") }}
+                    <template v-if="qookixNickReason">（{{ qookixNickReason }}）</template>
+                  </div>
+                </div>
+                <div class="acct-actions">
+                  <button v-if="qookixStore.loggedIn" class="mini-btn danger" @click="logoutQookix">
+                    {{ t("qookix.logout") }}
+                  </button>
+                  <button v-else class="mini-btn primary" @click="openQookixLogin">
+                    {{ t("qookix.login") }}
+                  </button>
                 </div>
               </div>
-              <div class="acct-actions">
-                <template v-if="qookixStore.loggedIn">
+
+              <template v-if="qookixStore.loggedIn">
+                <div class="acct-toolbar">
                   <button v-if="canBindMc" class="mini-btn" @click="bindCurrentMc">
                     {{ t("qookix.bindMc") }}
                   </button>
@@ -628,89 +547,43 @@ watch(() => props.cloudOpen, (visible) => {
                   <button class="mini-btn" @click="openTwoFactor">
                     {{ tfaEnabled ? t("qookix.twofa.statusOn") : t("qookix.twofa.open") }}
                   </button>
-                  <button class="mini-btn danger" @click="logoutQookix">
-                    {{ t("qookix.logout") }}
-                  </button>
-                </template>
-                <button v-else class="mini-btn primary" @click="openQookixLogin">
-                  {{ t("qookix.login") }}
-                </button>
-              </div>
-            </div>
-
-            <!-- 隐私：向好友显示「正在玩什么」（读的是本机运行中的实例） -->
-            <div v-if="qookixStore.loggedIn" class="switch-row acct-switch">
-              <span>{{ t("qookix.shareActivity") }}</span>
-              <button
-                class="toggle"
-                :class="{ on: settings.settings.share_activity !== false }"
-                role="switch"
-                :aria-checked="settings.settings.share_activity !== false"
-                @click="settings.patch({ share_activity: settings.settings.share_activity === false })"
-              >
-                <span class="knob"></span>
-              </button>
-            </div>
-            <p v-if="qookixStore.loggedIn" class="hint acct-switch-hint">
-              {{ t("qookix.shareActivityHint") }}
-            </p>
-
-            <!-- 我的皮肤：QookiX 账号自带托管（替代第三方皮肤站） -->
-            <div v-if="qookixStore.loggedIn" class="skin-box">
-              <div class="skin-preview">
-                <canvas ref="skinCanvas" width="88" height="150"></canvas>
-              </div>
-              <div class="skin-info">
-                <div class="skin-title">{{ t("qookix.skin.title") }}</div>
-                <p class="skin-hint">{{ t("qookix.skin.hint") }}</p>
-                <p v-if="skinStatus !== 'approved'" class="skin-hint">
-                  {{ skinStatus === "rejected" ? t("qookix.skinRejected") : t("qookix.skinPending") }}
-                  · {{ t("qookix.skinReviewHint") }}
-                  <template v-if="skinReason">（{{ skinReason }}）</template>
-                </p>
-                <div class="skin-ops">
-                  <button class="mini-btn primary" :disabled="skinBusy" @click="pickSkin">
-                    {{ skinBusy ? t("qookix.skin.uploading") : t("qookix.skin.upload") }}
-                  </button>
-                  <button
-                    v-if="skinImage"
-                    class="mini-btn danger"
-                    :disabled="skinBusy"
-                    @click="clearSkin"
-                  >
-                    {{ t("qookix.skin.remove") }}
-                  </button>
-                  <n-select
-                    v-model:value="skinModel"
-                    size="small"
-                    :options="skinModelOptions"
-                    style="width: 104px"
-                  />
                 </div>
-                <input
-                  ref="skinFileRef"
-                  type="file"
-                  accept="image/png"
-                  class="skin-file"
-                  @change="onSkinFile"
-                />
-              </div>
-            </div>
 
-            <!-- 配置云同步：换台电脑登录就能恢复偏好与收藏 -->
-            <div v-if="qookixStore.loggedIn" class="sync-box">
-              <div class="sync-head">
-                <span class="sync-title">{{ t("qookix.sync.title") }}</span>
-                <div class="sync-ops">
-                  <button class="mini-btn" :disabled="syncBusy" @click="syncUpload">
-                    {{ syncBusy ? t("qookix.sync.busy") : t("qookix.sync.upload") }}
-                  </button>
-                  <button class="mini-btn" :disabled="syncBusy" @click="syncDownload">
-                    {{ t("qookix.sync.download") }}
-                  </button>
+                <!-- 隐私：向好友显示「正在玩什么」（读的是本机运行中的实例） -->
+                <div class="acct-sub">
+                  <div class="switch-row acct-switch">
+                    <span>{{ t("qookix.shareActivity") }}</span>
+                    <button
+                      class="toggle"
+                      :class="{ on: settings.settings.share_activity !== false }"
+                      role="switch"
+                      :aria-checked="settings.settings.share_activity !== false"
+                      @click="settings.patch({ share_activity: settings.settings.share_activity === false })"
+                    >
+                      <span class="knob"></span>
+                    </button>
+                  </div>
+                  <p class="hint acct-switch-hint">
+                    {{ t("qookix.shareActivityHint") }}
+                  </p>
                 </div>
-              </div>
-              <p class="hint sync-hint">{{ t("qookix.sync.hint") }}</p>
+
+                <!-- 配置云同步：换台电脑登录就能恢复偏好与收藏 -->
+                <div class="acct-sub">
+                  <div class="sync-head">
+                    <span class="sync-title">{{ t("qookix.sync.title") }}</span>
+                    <div class="sync-ops">
+                      <button class="mini-btn" :disabled="syncBusy" @click="syncUpload">
+                        {{ syncBusy ? t("qookix.sync.busy") : t("qookix.sync.upload") }}
+                      </button>
+                      <button class="mini-btn" :disabled="syncBusy" @click="syncDownload">
+                        {{ t("qookix.sync.download") }}
+                      </button>
+                    </div>
+                  </div>
+                  <p class="hint sync-hint">{{ t("qookix.sync.hint") }}</p>
+                </div>
+              </template>
             </div>
 
             <!-- 拾木空间：投影下载 / 付费内容 -->

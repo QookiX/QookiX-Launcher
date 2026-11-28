@@ -860,6 +860,7 @@ fn convert_android_to_desktop(
         is_symlink: false,
         source_path: None,
         group: None,
+        auto_backup_on_exit: false,
     };
 
     // 写 qookix.json

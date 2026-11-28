@@ -5,6 +5,7 @@ mod commands;
 mod content_inventory;
 mod content_metadata;
 mod content_replacement;
+mod content_snapshot;
 mod instance_share;
 mod lan_sync;
 mod crash;
@@ -32,7 +33,6 @@ mod keybinds_lang;
 mod java;
 mod launch;
 mod maven;
-mod oauth_broker;
 mod mcmeta;
 mod nbt;
 mod options;
@@ -563,6 +563,10 @@ pub fn run() {
             commands::fetch_news,
             // app self-update (dynamic update source)
             commands::apply_update,
+            commands::create_content_snapshot,
+            commands::list_content_snapshots,
+            commands::rollback_content_snapshot,
+            commands::delete_content_snapshot,
             updater::check_for_update,
             updater::download_update,
             updater::apply_app_update,

@@ -1387,75 +1387,47 @@
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
-/* 账号页里的隐私开关：夹在账号行之间，靠内边距与行对齐 */
-.settings-view .acct-switch {
-  margin-top: 2px;
-  padding: 0 4px;
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-.settings-view .acct-switch-hint {
-  margin: 4px 4px 0;
-  font-size: var(--fs-2xs);
-  line-height: 1.6;
-  color: var(--text-3);
-}
-/* 我的皮肤：左侧 3D 预览，右侧操作 */
-.settings-view .skin-box {
-  display: flex;
-  gap: 14px;
-  padding: 12px;
-  border-radius: 10px;
+/* 账号页：QookiX 统一卡片（头部 + 工具栏 + 隐私/云同步子区） */
+.settings-view .acct-card {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
   background: var(--w-04);
-}
-.settings-view .skin-preview {
-  flex: none;
-  width: 88px;
-  height: 150px;
-  border-radius: 8px;
-  background: var(--w-06);
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-.settings-view .skin-preview canvas {
-  width: 88px;
-  height: 150px;
-}
-.settings-view .skin-info {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
-.settings-view .skin-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-1);
+.settings-view .acct-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
-.settings-view .skin-hint {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-3);
-}
-.settings-view .skin-ops {
+.settings-view .acct-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
-.settings-view .skin-file {
-  display: none;
+.settings-view .acct-sub {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
-
-/* 配置云同步：独立一小块，和上面三条账号行拉开距离 */
-.settings-view .sync-box {
-  margin-top: 6px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--w-04);
+.settings-view .acct-sub .switch-row {
+  margin-top: 0;
+}
+.settings-view .acct-switch {
+  margin-top: 2px;
+  padding: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.settings-view .acct-switch-hint {
+  margin: 4px 0 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--text-3);
 }
 .settings-view .sync-head {
   display: flex;
@@ -1707,10 +1679,15 @@
 .settings-view .acct-name {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  row-gap: 4px;
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-1);
+}
+.settings-view .acct-name > span {
+  white-space: nowrap;
 }
 .settings-view .acct-badge {
   padding: 1px 7px;
@@ -1720,6 +1697,8 @@
   font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .settings-view .acct-badge.on {
   color: var(--accent);

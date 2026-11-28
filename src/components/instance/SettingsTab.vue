@@ -7,7 +7,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { NSelect, NSlider, useMessage } from "naive-ui";
+import { NSelect, NSlider, NSwitch, useMessage } from "naive-ui";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import { useInstancesStore } from "../../stores/instances";
@@ -44,6 +44,7 @@ const edit = ref({
   account_id: "",
   resolution_w: "",
   resolution_h: "",
+  auto_backup_on_exit: false,
 });
 // 别名不进自动保存的 edit 对象：每敲一个字符触发一次 patch + 列表重载
 // 会非常卡。改为独立草稿 + 显式保存按钮。
@@ -114,6 +115,7 @@ watch(
       account_id: i.account_id ?? "",
       resolution_w: i.resolution?.[0]?.toString() ?? "",
       resolution_h: i.resolution?.[1]?.toString() ?? "",
+      auto_backup_on_exit: i.auto_backup_on_exit ?? false,
     };
     aliasDraft.value = i.alias ?? "";
   },
@@ -199,6 +201,7 @@ async function saveSettings() {
         edit.value.resolution_w && edit.value.resolution_h
           ? [Number(edit.value.resolution_w), Number(edit.value.resolution_h)]
           : null,
+      auto_backup_on_exit: edit.value.auto_backup_on_exit,
     });
   } catch (e) {
     message.error(String(e));
@@ -413,6 +416,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div class="set-card glass">
+      <h4>{{ t("instanceSettings.autoBackupTitle") }}</h4>
+      <div class="auto-backup-row">
+        <span>{{ t("instanceSettings.autoBackupLabel") }}</span>
+        <n-switch v-model:value="edit.auto_backup_on_exit" />
+      </div>
+      <p class="hint" style="margin: 10px 0 0; font-size: var(--fs-xs); color: var(--text-3); line-height: 1.5">
+        {{ t("instanceSettings.autoBackupHint") }}
+      </p>
+    </div>
+
     <IconPickerDialog
       v-model:show="showIconPicker"
       :value="edit.icon"
@@ -434,6 +448,13 @@ onBeforeUnmount(() => {
 .set-card h4 {
   margin: 0 0 12px;
   font-size: var(--fs-base);
+}
+.auto-backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-sm);
 }
 .alias-row {
   display: flex;

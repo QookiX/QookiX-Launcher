@@ -182,6 +182,8 @@ export interface Instance {
   source_path?: string | null;
   /** 所属分组 id，null / undefined 表示未分组 */
   group?: string | null;
+  /** 游戏正常退出后是否自动为本次游玩过的本地存档创建备份 */
+  auto_backup_on_exit?: boolean;
 }
 
 /** 实例分组（持久化在 instance_groups.json） */
@@ -820,6 +822,25 @@ export interface UpdateInfo {
   projectTitle: string | null;
   kind: string;
   provider: string;
+}
+
+export interface SnapshotItemSummary {
+  name: string;
+  version: string | null;
+  filename: string;
+}
+
+export interface ContentSnapshotMeta {
+  id: string;
+  created_at: number;
+  kind: string;
+  count: number;
+  items: SnapshotItemSummary[];
+}
+
+export interface RollbackResult {
+  restored_count: number;
+  snapshot_id: string;
 }
 
 export interface MissingDependency {

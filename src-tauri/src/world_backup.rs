@@ -222,6 +222,104 @@ pub fn delete_backup(state: &AppState, instance_id: &str, world: &str, filename:
     std::fs::remove_file(&p).map_err(|e| format!("删除失败: {e}"))
 }
 
+const MAX_AUTO_BACKUPS_PER_WORLD: usize = 5;
+
+fn prune_auto_backups(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut autos: Vec<(u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = p.file_name()?.to_string_lossy().to_string();
+            if !name.starts_with("auto-") || !name.ends_with(".zip") {
+                return None;
+            }
+            let mtime = p
+                .metadata()
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs();
+            Some((mtime, p))
+        })
+        .collect();
+    autos.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in autos.into_iter().skip(MAX_AUTO_BACKUPS_PER_WORLD) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+/// 游戏退出后自动为本次游玩过的世界创建本地快照（最多保留最近 5 份 `auto-` 备份）。
+pub fn auto_backup_after_exit(
+    state: &AppState,
+    instance_id: &str,
+    auto_world: Option<&str>,
+    launch_started_at: u64,
+) -> Result<Vec<String>, String> {
+    let _files = state.jobs.reserve_game_files(instance_id)?;
+    let saves = state.instances_dir().join(instance_id).join("saves");
+    if !saves.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut targets: Vec<String> = Vec::new();
+    if let Some(world) = auto_world {
+        if crate::fsutil::is_safe_filename(world) && saves.join(world).join("level.dat").is_file() {
+            targets.push(world.to_string());
+        }
+    } else if let Ok(rd) = std::fs::read_dir(&saves) {
+        let threshold = launch_started_at.saturating_sub(2);
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else {
+                continue;
+            };
+            if !crate::fsutil::is_safe_filename(&name) {
+                continue;
+            }
+            let level_dat = p.join("level.dat");
+            if !level_dat.is_file() {
+                continue;
+            }
+            let modified = level_dat
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if modified >= threshold {
+                targets.push(name);
+            }
+        }
+    }
+
+    let mut backed_up = Vec::new();
+    for world in targets {
+        let src = world_dir(state, instance_id, &world);
+        let bdir = backups_dir(state, instance_id, &world);
+        std::fs::create_dir_all(&bdir).map_err(|e| format!("创建备份目录失败: {e}"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(&bdir)
+            .map_err(|e| format!("创建临时备份文件失败: {e}"))?;
+        let mut zip = zip::ZipWriter::new(temp.as_file_mut());
+        write_dir_to_zip(&mut zip, &src, "", &mut Vec::new())?;
+        let file = zip.finish().map_err(|e| format!("完成 zip 失败: {e}"))?;
+        file.sync_all().map_err(|e| format!("保存备份文件失败: {e}"))?;
+        let path = bdir.join(format!("auto-{}", backup_filename(&world)));
+        temp.persist_noclobber(&path).map_err(|e| format!("发布备份失败: {e}"))?;
+        prune_auto_backups(&bdir);
+        backed_up.push(world);
+    }
+    Ok(backed_up)
+}
+
 /// 读取 zip 中的单个条目（恢复流程之外的辅助）
 #[allow(dead_code)]
 fn read_entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Result<Vec<u8>, String> {
