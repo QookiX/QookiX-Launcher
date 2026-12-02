@@ -250,24 +250,36 @@ async function install() {
       progress.value.text = "已取消，游戏本体已处理，跳过模组安装";
       return;
     }
-    for (let i = 0; i < list.length; i++) {
-      if (cancelled.value) break;
-      const m = list[i];
-      const label = m.name_zh || m.name_en || m.id;
-      progress.value = { done: i, total: list.length, text: `安装 ${i + 1}/${list.length}：${label}` };
-      try {
-        const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
-        const v = res.versions?.[0];
-        if (!v) {
-          failed.value.push(`${label}：没有适配 ${targetMc} / ${targetLoader} 的版本`);
-          continue;
+    // 版本查询与安装都是独立的：后端 add_content 有实例元数据锁，下载任务各带
+    // taskId，可以并行。限制 4 路，避免一次几十个请求把镜像站打爆。
+    const CONCURRENCY = 4;
+    let cursor = 0;
+    let done = 0;
+    const worker = async () => {
+      while (!cancelled.value) {
+        const i = cursor++;
+        if (i >= list.length) return;
+        const m = list[i];
+        const label = m.name_zh || m.name_en || m.id;
+        progress.value = { done, total: list.length, text: `安装 ${done + 1}/${list.length}：${label}` };
+        try {
+          const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
+          const v = res.versions?.[0];
+          if (!v) {
+            failed.value.push(`${label}：没有适配 ${targetMc} / ${targetLoader} 的版本`);
+          } else {
+            await api.installContent(inst.id, m.platform, m.id, v.id, "mod");
+          }
+        } catch (e) {
+          failed.value.push(`${label}：${String(e).slice(0, 90)}`);
         }
-        await api.installContent(inst.id, m.platform, m.id, v.id, "mod");
-      } catch (e) {
-        failed.value.push(`${label}：${String(e).slice(0, 90)}`);
+        done += 1;
+        progress.value = { done, total: list.length, text: `已处理 ${done}/${list.length}` };
       }
-      progress.value = { done: i + 1, total: list.length, text: `已处理 ${i + 1}/${list.length}` };
-    }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()),
+    );
     progress.value.text = cancelled.value
       ? `已取消，已安装 ${progress.value.done}/${list.length}`
       : failed.value.length
