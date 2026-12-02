@@ -48,6 +48,10 @@ const progress = ref({ done: 0, total: 0, text: "" });
 const failed = ref<string[]>([]);
 const errorMsg = ref("");
 
+const refineInput = ref("");
+const refining = ref(false);
+const refineReply = ref("");
+
 const autoFix = ref(true);
 const verifying = ref(false);
 const phase = ref("");
@@ -82,6 +86,8 @@ async function generate() {
   errorMsg.value = "";
   failed.value = [];
   fixLog.value = [];
+  refineReply.value = "";
+  refineInput.value = "";
   try {
     const p = await invoke<WishPack>("wish_generate", {
       prompt: prompt.value,
@@ -94,6 +100,36 @@ async function generate() {
     errorMsg.value = String(e);
   } finally {
     loading.value = false;
+  }
+}
+
+async function refine() {
+  if (!pack.value || !refineInput.value.trim()) return;
+  refining.value = true;
+  errorMsg.value = "";
+  const instruction = refineInput.value.trim();
+  const previous = new Set(pack.value.mods.map(modKey));
+  const wasChosen = new Set(chosen.value);
+  try {
+    const res = await invoke<{ pack: WishPack; reply: string }>("wish_refine", {
+      prompt: prompt.value,
+      instruction,
+      pack: pack.value,
+    });
+    pack.value = res.pack;
+    // 保留的模组沿用原来的勾选状态，新补的默认勾选
+    chosen.value = new Set(
+      res.pack.mods.filter((m) => {
+        const key = modKey(m);
+        return !previous.has(key) || wasChosen.has(key);
+      }).map(modKey),
+    );
+    refineReply.value = res.reply;
+    refineInput.value = "";
+  } catch (e) {
+    errorMsg.value = String(e);
+  } finally {
+    refining.value = false;
   }
 }
 
@@ -382,6 +418,24 @@ function openInstance() {
         <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
       </div>
 
+      <div class="wish-refine">
+        <input
+          v-model="refineInput"
+          type="text"
+          placeholder="继续提要求，例如：再加个地图模组，把魔法类去掉"
+          :disabled="refining || installing || verifying"
+          @keydown.enter="refine"
+        />
+        <button
+          class="qx-btn"
+          :disabled="refining || !refineInput.trim() || installing || verifying"
+          @click="refine"
+        >
+          {{ refining ? "修改中…" : "继续修改" }}
+        </button>
+      </div>
+      <p v-if="refineReply" class="wish-refine-reply">{{ refineReply }}</p>
+
       <label class="wish-autofix">
         <input type="checkbox" v-model="autoFix" :disabled="installing || verifying" />
         装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）
@@ -514,6 +568,27 @@ function openInstance() {
   align-items: center;
   gap: 10px;
   margin-top: 12px;
+}
+.wish-refine {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.wish-refine input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: rgba(0, 0, 0, 0.12);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.wish-refine-reply {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
 }
 .wish-autofix {
   display: flex;

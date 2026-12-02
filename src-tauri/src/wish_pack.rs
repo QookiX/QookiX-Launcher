@@ -191,3 +191,68 @@ pub async fn wish_fix(
         .await
         .map_err(|e| format!("解析修复建议失败: {e}"))
 }
+
+/// 多轮调整：把当前清单和新的修改要求发给服务端，拿回增量调整后的清单。
+#[derive(Serialize)]
+struct WishRefineReq<'a> {
+    prompt: &'a str,
+    instruction: &'a str,
+    name: &'a str,
+    mc: &'a str,
+    loader: &'a str,
+    mods: Vec<WishMod>,
+    keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishRefineResult {
+    pub pack: WishPack,
+    pub reply: String,
+}
+
+#[tauri::command]
+pub async fn wish_refine(
+    state: State<'_, AppState>,
+    prompt: String,
+    instruction: String,
+    pack: WishPack,
+) -> Result<WishRefineResult, String> {
+    let token = api::current_access_token(&state)
+        .await
+        .map_err(|e| if e.code == "not_logged_in" || e.status == 401 {
+            "修改清单需要先登录 QookiX 账号".to_string()
+        } else {
+            e.message
+        })?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("初始化请求失败: {e}"))?;
+    let resp = client
+        .post(format!("{WISH_BASE}/pack/wish/refine"))
+        .bearer_auth(token)
+        .json(&WishRefineReq {
+            prompt: &prompt,
+            instruction: &instruction,
+            name: &pack.name,
+            mc: &pack.mc,
+            loader: &pack.loader,
+            mods: pack.mods.clone(),
+            keywords: pack.keywords.clone(),
+        })
+        .send()
+        .await
+        .map_err(|e| format!("连接修改服务失败: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 401 {
+            return Err("登录已失效，请重新登录 QookiX 账号".into());
+        }
+        return Err(format!("修改服务返回 {}: {}", status.as_u16(),
+            body.chars().take(160).collect::<String>()));
+    }
+    resp.json::<WishRefineResult>()
+        .await
+        .map_err(|e| format!("解析修改结果失败: {e}"))
+}

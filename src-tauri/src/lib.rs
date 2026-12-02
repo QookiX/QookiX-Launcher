@@ -310,6 +310,7 @@ pub fn run() {
             // 许愿式整合包：自然语言 → 装配清单；崩溃后的可执行修复建议
             wish_pack::wish_generate,
             wish_pack::wish_fix,
+            wish_pack::wish_refine,
             // cloud sync
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_start_auth,
