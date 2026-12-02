@@ -262,6 +262,12 @@ pub async fn request_for_session(
     }
 }
 
+/// 供其它模块（如许愿整合包）取一个可用的 access token，用于跨服务鉴权。
+/// 令牌只在 Rust 进程内传给目标服务，不经过 IPC、不写日志。
+pub async fn current_access_token(state: &AppState) -> Result<String, ApiError> {
+    Ok(ensure_fresh(state, generation(state)).await?.token)
+}
+
 /// 取一个可用的 access token：快过期就先刷新
 async fn ensure_fresh(state: &AppState, expected: Uuid) -> Result<AuthRequest, ApiError> {
     let (auth, expires_at) = {
