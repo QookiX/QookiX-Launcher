@@ -194,7 +194,7 @@ async function chatSend() {
     const answer = await invoke<string>("wish_chat", {
       question,
       pack: pack.value,
-      crash_summary: fixLog.value.join("\n"),
+      crashSummary: fixLog.value.join("\n"),
       history,
     });
     chatMessages.value.push({ role: "assistant", content: answer });
@@ -373,7 +373,8 @@ async function verifyAndFix(inst: { id: string }) {
   fixLog.value = [];
   void saveHistory();
   try {
-    for (let round = 1; round <= 2; round++) {
+    const MAX_ROUNDS = 5;
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
       phase.value = `第 ${round} 次启动检查`;
       fixLog.value.push(`▶ 第 ${round} 次启动，等待最多 90 秒…`);
       const crash = await launchAndWatch(inst.id);
@@ -383,8 +384,8 @@ async function verifyAndFix(inst: { id: string }) {
         return;
       }
       fixLog.value.push(`✗ ${crash.label}`);
-      if (round === 2) {
-        fixLog.value.push("已修复两轮仍异常，停止自动修复，请手动查看日志");
+      if (round === MAX_ROUNDS) {
+        fixLog.value.push(`已自动修复 ${MAX_ROUNDS} 轮仍异常，停止以免反复消耗资源。可以在右侧对话里问 AI，或点「继续修改」调整清单`);
         return;
       }
       if (!(await applyFix(inst))) return;
