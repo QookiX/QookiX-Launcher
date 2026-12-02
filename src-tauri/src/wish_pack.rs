@@ -119,3 +119,75 @@ pub async fn wish_generate(
         .await
         .map_err(|e| format!("解析清单失败: {e}"))
 }
+
+/// 自动修复：把本地崩溃诊断与已装模组发给服务端，拿回可执行的删/补动作。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishFixMod {
+    pub platform: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+struct WishFixReq<'a> {
+    prompt: &'a str,
+    mc: &'a str,
+    loader: &'a str,
+    crash: serde_json::Value,
+    installed: Vec<WishFixMod>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishFixResult {
+    #[serde(default)]
+    pub remove: Vec<WishFixMod>,
+    #[serde(default)]
+    pub add: Vec<String>,
+    #[serde(default)]
+    pub explanation: String,
+}
+
+#[tauri::command]
+pub async fn wish_fix(
+    state: State<'_, AppState>,
+    prompt: String,
+    mc: String,
+    loader: String,
+    crash: serde_json::Value,
+    installed: Vec<WishFixMod>,
+) -> Result<WishFixResult, String> {
+    let token = api::current_access_token(&state)
+        .await
+        .map_err(|e| if e.code == "not_logged_in" || e.status == 401 {
+            "自动修复需要先登录 QookiX 账号".to_string()
+        } else {
+            e.message
+        })?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|e| format!("初始化请求失败: {e}"))?;
+    let resp = client
+        .post(format!("{WISH_BASE}/pack/wish/fix"))
+        .bearer_auth(token)
+        .json(&WishFixReq {
+            prompt: &prompt,
+            mc: &mc,
+            loader: &loader,
+            crash,
+            installed,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("连接修复服务失败: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("修复服务返回 {}: {}", status.as_u16(),
+            body.chars().take(160).collect::<String>()));
+    }
+    resp.json::<WishFixResult>()
+        .await
+        .map_err(|e| format!("解析修复建议失败: {e}"))
+}

@@ -16,6 +16,7 @@ mod timemachine;
 mod curseforge;
 mod deps;
 mod download;
+mod error_code;
 mod fsutil;
 mod image_files;
 
@@ -28,6 +29,7 @@ pub fn commit_install_data(data: &std::path::Path, install: &std::path::Path) ->
     settings::commit_install_data(&bootstrap, data, install)
 }
 mod install;
+mod wish_pack;
 mod instances;
 mod keybinds_lang;
 mod java;
@@ -132,12 +134,21 @@ fn recent_instances(app: &tauri::AppHandle, limit: usize) -> Vec<crate::models::
 /// 实例列表为空时只保留前后两项，不显示空标题。
 fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let recent = recent_instances(app, TRAY_RECENT_LIMIT);
+    // 托盘是原生菜单，不随 WebView 的 i18n 切换，这里按设置里的语言选文案
+    let english = app.try_state::<AppState>()
+        .map(|s| s.settings().language.to_lowercase().starts_with("en"))
+        .unwrap_or(false);
+    let (show, recent_title, quit) = if english {
+        ("Show Launcher", "Recently played", "Quit QookiX Launcher")
+    } else {
+        ("显示主窗口", "最近游玩", "退出 QookiX Launcher")
+    };
     let mut builder = MenuBuilder::new(app)
-        .item(&MenuItemBuilder::with_id("show", "显示主窗口").build(app)?);
+        .item(&MenuItemBuilder::with_id("show", show).build(app)?);
 
     if !recent.is_empty() {
         builder = builder.separator().item(
-            &MenuItemBuilder::with_id("recent_header", "最近游玩")
+            &MenuItemBuilder::with_id("recent_header", recent_title)
                 .enabled(false)
                 .build(app)?,
         );
@@ -151,7 +162,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     builder
         .separator()
-        .item(&MenuItemBuilder::with_id("quit", "退出 QookiX Launcher").build(app)?)
+        .item(&MenuItemBuilder::with_id("quit", quit).build(app)?)
         .build()
 }
 
@@ -252,6 +263,7 @@ pub fn run() {
         ms_flow: Arc::new(Mutex::new(None)),
         shimu: Mutex::new(shimu_auth),
         ygg_oauth: Mutex::new(ygg_oauth_pending),
+        ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
         java_cache: Mutex::new(None),
         terracotta: Mutex::new(None),
         pending_update: Mutex::new(crate::updater::UpdateCache::default()),
@@ -295,6 +307,9 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
+            // 许愿式整合包：自然语言 → 装配清单；崩溃后的可执行修复建议
+            wish_pack::wish_generate,
+            wish_pack::wish_fix,
             // cloud sync
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_start_auth,
@@ -962,6 +977,7 @@ mod smoke {
             ms_flow: Arc::new(Mutex::new(None)),
             shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
             ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+            ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
             java_cache: Mutex::new(None),
             terracotta: Mutex::new(None),
             pending_update: Mutex::new(crate::updater::UpdateCache::default()),
@@ -1010,6 +1026,7 @@ mod smoke {
             ms_flow: Arc::new(Mutex::new(None)),
             shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
             ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+            ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
             java_cache: Mutex::new(None),
             terracotta: Mutex::new(None),
             pending_update: Mutex::new(crate::updater::UpdateCache::default()),
@@ -1059,6 +1076,7 @@ mod smoke {
             ms_flow: Arc::new(Mutex::new(None)),
             shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
             ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+            ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
             java_cache: Mutex::new(None),
             terracotta: Mutex::new(None),
             pending_update: Mutex::new(crate::updater::UpdateCache::default()),

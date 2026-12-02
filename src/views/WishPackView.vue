@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 
 interface WishMod {
@@ -26,6 +27,12 @@ interface WishPack {
   estimated?: { mod_count?: number; ram_gb?: number; download_mb?: number };
 }
 
+interface WishFixResult {
+  remove: { platform: string; id: string; name: string }[];
+  add: string[];
+  explanation: string;
+}
+
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
 
 const prompt = ref("");
@@ -40,6 +47,18 @@ const router = useRouter();
 const progress = ref({ done: 0, total: 0, text: "" });
 const failed = ref<string[]>([]);
 const errorMsg = ref("");
+
+const autoFix = ref(true);
+const verifying = ref(false);
+const phase = ref("");
+const fixLog = ref<string[]>([]);
+const currentInst = ref<{ id: string } | null>(null);
+let unlisteners: Array<() => void> = [];
+
+onUnmounted(() => {
+  unlisteners.forEach((fn) => fn());
+  unlisteners = [];
+});
 
 const modKey = (m: WishMod) => `${m.platform}:${m.id}`;
 
@@ -62,6 +81,7 @@ async function generate() {
   loading.value = true;
   errorMsg.value = "";
   failed.value = [];
+  fixLog.value = [];
   try {
     const p = await invoke<WishPack>("wish_generate", {
       prompt: prompt.value,
@@ -77,6 +97,125 @@ async function generate() {
   }
 }
 
+// 启动后监听退出/崩溃事件；90 秒内没退出就算启动成功，正常游玩不干预。
+function launchAndWatch(id: string): Promise<{ label: string } | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cleanup = () => {};
+    const finish = (value: { label: string } | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    (async () => {
+      const unExit = await listen<any>("launch://exit", (e) => {
+        if (e.payload?.instanceId !== id) return;
+        const code = e.payload.code;
+        finish(code === 0 ? null : { label: `游戏非正常退出（退出码 ${code}）` });
+      });
+      const unCrash = await listen<any>("launch://crash", (e) => {
+        if (e.payload?.instanceId !== id) return;
+        finish({ label: e.payload?.title || "检测到崩溃" });
+      });
+      unlisteners.push(unExit, unCrash);
+      cleanup = () => {
+        unExit();
+        unCrash();
+        if (timer) clearTimeout(timer);
+        unlisteners = unlisteners.filter((fn) => fn !== unExit && fn !== unCrash);
+      };
+      timer = setTimeout(() => finish(null), 90_000);
+      try {
+        await api.launchInstance(id);
+      } catch (e) {
+        finish({ label: `启动失败：${String(e).slice(0, 100)}` });
+      }
+    })();
+  });
+}
+
+async function applyFix(inst: { id: string }): Promise<boolean> {
+  phase.value = "分析崩溃原因";
+  try {
+    const logs = await api.crashAnalysis(inst.id);
+    let diag: any = null;
+    if (logs.length) {
+      diag = await api.analyzeCrash(inst.id, logs[0].filename).catch(() => null);
+    }
+    const content = await api.listContent(inst.id, "mod");
+    const installed = content.items
+      .filter((i) => i.exists)
+      .map((i) => i.record)
+      .map((r) => ({
+        platform: String(r.source || "").toLowerCase(),
+        id: r.project_id || r.slug || r.filename,
+        name: r.cn_name || r.name || r.filename,
+        filename: r.filename,
+      }));
+    const fix = await invoke<WishFixResult>("wish_fix", {
+      prompt: prompt.value,
+      mc: pack.value?.mc || mc.value,
+      loader: pack.value?.loader || loader.value,
+      crash: {
+        title: diag?.title || "启动崩溃",
+        causes: (diag?.causes || []).map((c: any) => c.title),
+        affected_mods: diag?.affected_mods || [],
+        log_tail: diag
+          ? [diag.reason, diag.excerpt, ...(diag.stacktrace || [])].join("\n").slice(0, 6000)
+          : "",
+      },
+      installed: installed.map(({ filename, ...rest }) => rest),
+    });
+    fixLog.value.push(`分析：${fix.explanation || "无说明"}`);
+    for (const r of fix.remove) {
+      const hit = installed.find((i) => i.platform === r.platform && i.id === r.id);
+      if (hit) {
+        await api.uninstallContent(inst.id, "mod", hit.filename);
+        fixLog.value.push(`移除：${hit.name}`);
+      }
+    }
+    if (fix.add?.length) fixLog.value.push(`建议补充：${fix.add.join("、")}（需手动安装）`);
+    if (!fix.remove.length) {
+      fixLog.value.push("没有可以安全移除的模组，停止自动修复");
+      return false;
+    }
+    return true;
+  } catch (e) {
+    fixLog.value.push(`修复失败：${String(e).slice(0, 140)}`);
+    return false;
+  }
+}
+
+async function verifyAndFix(inst: { id: string }) {
+  verifying.value = true;
+  currentInst.value = inst;
+  fixLog.value = [];
+  try {
+    for (let round = 1; round <= 2; round++) {
+      phase.value = `第 ${round} 次启动检查`;
+      fixLog.value.push(`▶ 第 ${round} 次启动，等待最多 90 秒…`);
+      const crash = await launchAndWatch(inst.id);
+      if (!crash) {
+        phase.value = "启动正常";
+        fixLog.value.push("✓ 游戏已正常启动，自动检查结束");
+        return;
+      }
+      fixLog.value.push(`✗ ${crash.label}`);
+      if (round === 2) {
+        fixLog.value.push("已修复两轮仍异常，停止自动修复，请手动查看日志");
+        return;
+      }
+      if (!(await applyFix(inst))) return;
+      fixLog.value.push("修复完成，准备重新启动…");
+    }
+  } finally {
+    verifying.value = false;
+    phase.value = "";
+  }
+}
+
 async function install() {
   if (!pack.value) return;
   const list = pack.value.mods.filter((m) => chosen.value.has(modKey(m)));
@@ -84,6 +223,7 @@ async function install() {
   installing.value = true;
   cancelled.value = false;
   failed.value = [];
+  fixLog.value = [];
   const targetMc = pack.value.mc || mc.value;
   const targetLoader = pack.value.loader || loader.value;
   progress.value = { done: 0, total: list.length, text: "创建实例…" };
@@ -129,9 +269,18 @@ async function install() {
   } finally {
     installing.value = false;
     if (!cancelled.value && inst?.id) {
-      router.push({ name: "instance", params: { id: String(inst.id) } });
+      if (autoFix.value) {
+        void verifyAndFix(inst);
+      } else {
+        router.push({ name: "instance", params: { id: String(inst.id) } });
+      }
     }
   }
+}
+
+function openInstance() {
+  if (!currentInst.value) return;
+  router.push({ name: "instance", params: { id: String(currentInst.value.id) } });
 }
 </script>
 
@@ -203,13 +352,26 @@ async function install() {
       <div class="wish-actions">
         <button
           class="qx-btn qx-btn--primary"
-          :disabled="installing || chosen.size === 0"
+          :disabled="installing || verifying || chosen.size === 0"
           @click="install"
         >
           {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
         </button>
         <button v-if="installing" class="qx-btn" @click="cancelled = true">取消安装</button>
         <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
+      </div>
+
+      <label class="wish-autofix">
+        <input type="checkbox" v-model="autoFix" :disabled="installing || verifying" />
+        装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）
+      </label>
+
+      <div v-if="fixLog.length" class="wish-verify">
+        <div class="wish-verify-head">
+          <strong>{{ phase || "自动检查记录" }}</strong>
+          <button class="qx-btn" @click="openInstance">打开实例详情</button>
+        </div>
+        <p v-for="(line, i) in fixLog" :key="i">{{ line }}</p>
       </div>
 
       <ul v-if="failed.length" class="wish-fail">
@@ -331,6 +493,33 @@ async function install() {
   align-items: center;
   gap: 10px;
   margin-top: 12px;
+}
+.wish-autofix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  opacity: 0.85;
+  cursor: pointer;
+}
+.wish-verify {
+  margin-top: 10px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgba(128, 128, 128, 0.1);
+  font-size: 12px;
+}
+.wish-verify-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.wish-verify p {
+  margin: 3px 0;
+  line-height: 1.5;
 }
 .wish-fail {
   margin: 10px 0 0;
