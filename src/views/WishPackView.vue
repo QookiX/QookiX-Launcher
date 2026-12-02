@@ -64,6 +64,7 @@ function saveSession() {
       historyId: currentHistoryId.value, createdAt: currentCreatedAt.value,
       instance: currentInst.value, phase: phase.value, refineReply: refineReply.value,
       autoFix: autoFix.value, chatOpen: chatOpen.value,
+      chatBusy: chatBusy.value, pendingQuestion: pendingQuestion.value,
     }));
   } catch {}
 }
@@ -87,6 +88,8 @@ function restoreSession() {
     refineReply.value = s.refineReply || "";
     if (typeof s.autoFix === "boolean") autoFix.value = s.autoFix;
     if (typeof s.chatOpen === "boolean") chatOpen.value = s.chatOpen;
+    if (typeof s.chatBusy === "boolean") chatBusy.value = s.chatBusy;
+    pendingQuestion.value = s.pendingQuestion || "";
   } catch {}
 }
 
@@ -111,6 +114,12 @@ onMounted(async () => {
   if (hid) {
     const hit = historyItems.value.find((h) => h.id === hid);
     if (hit) restoreHistory(hit);
+  }
+  // 上次请求发出后切走页面导致组件卸载：结果没落盘，回来自动重发一次
+  if (pendingQuestion.value) {
+    const q = pendingQuestion.value;
+    chatBusy.value = false;
+    void chatSend(q);
   }
 });
 
@@ -143,6 +152,7 @@ const chatOpen = ref(true);
 const chatMessages = ref<ChatMsg[]>([]);
 const chatInput = ref("");
 const chatBusy = ref(false);
+const pendingQuestion = ref("");
 
 const historyOpen = ref(false);
 const historyItems = ref<WishHistoryItem[]>([]);
@@ -203,6 +213,7 @@ async function generate(keepChat = false) {
     errorMsg.value = String(e);
   } finally {
     loading.value = false;
+    saveSession();
   }
 }
 
@@ -237,12 +248,17 @@ async function refine() {
   }
 }
 
-async function chatSend() {
-  const question = chatInput.value.trim();
+async function chatSend(override?: string) {
+  const question = (override ?? chatInput.value).trim();
   if (!question || chatBusy.value) return;
-  chatMessages.value.push({ role: "user", content: question });
+  const last = chatMessages.value[chatMessages.value.length - 1];
+  if (!(last?.role === "user" && last.content === question)) {
+    chatMessages.value.push({ role: "user", content: question });
+  }
   chatInput.value = "";
   chatBusy.value = true;
+  pendingQuestion.value = question;
+  saveSession();
   try {
     if (!pack.value) {
       // 还没有清单：右侧输入直接触发生成，执行轨迹回显在对话里
@@ -272,6 +288,8 @@ async function chatSend() {
     chatMessages.value.push({ role: "assistant", content: `出错：${String(e).slice(0, 140)}` });
   } finally {
     chatBusy.value = false;
+    pendingQuestion.value = "";
+    saveSession();
     void saveHistory();
   }
 }
@@ -738,9 +756,9 @@ function openInstance() {
             type="text"
             :placeholder="pack ? '问点什么…' : '描述你想要的整合包…'"
             :disabled="chatBusy"
-            @keydown.enter="chatSend"
+            @keydown.enter="chatSend()"
           />
-          <button class="qx-btn qx-btn--primary" :disabled="chatBusy || !chatInput.trim()" @click="chatSend">
+          <button class="qx-btn qx-btn--primary" :disabled="chatBusy || !chatInput.trim()" @click="chatSend()">
             发送
           </button>
         </div>
