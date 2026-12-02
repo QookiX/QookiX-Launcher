@@ -38,6 +38,19 @@ interface ChatMsg {
   content: string;
 }
 
+interface WishHistoryItem {
+  id: string;
+  created_at: number;
+  updated_at: number;
+  name: string;
+  mc: string;
+  loader: string;
+  prompt: string;
+  pack: WishPack;
+  messages: ChatMsg[];
+  instance_id: string | null;
+}
+
 // 网络拉取失败时的兜底；正常情况下用 version manifest 里的全部正式版。
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
 const versions = ref<string[]>(MC_VERSIONS);
@@ -53,6 +66,7 @@ onMounted(async () => {
   } catch {
     // 离线时用兜底列表
   }
+  void loadHistory();
 });
 
 const prompt = ref("");
@@ -82,6 +96,11 @@ const chatOpen = ref(true);
 const chatMessages = ref<ChatMsg[]>([]);
 const chatInput = ref("");
 const chatBusy = ref(false);
+
+const historyOpen = ref(false);
+const historyItems = ref<WishHistoryItem[]>([]);
+const currentHistoryId = ref("");
+const currentCreatedAt = ref(0);
 
 let unlisteners: Array<() => void> = [];
 
@@ -123,6 +142,9 @@ async function generate() {
     });
     pack.value = p;
     chosen.value = new Set(p.mods.map(modKey));
+    currentHistoryId.value = "";
+    currentCreatedAt.value = 0;
+    void saveHistory();
   } catch (e) {
     errorMsg.value = String(e);
   } finally {
@@ -157,6 +179,7 @@ async function refine() {
     errorMsg.value = String(e);
   } finally {
     refining.value = false;
+    void saveHistory();
   }
 }
 
@@ -179,7 +202,69 @@ async function chatSend() {
     chatMessages.value.push({ role: "assistant", content: `出错：${String(e).slice(0, 140)}` });
   } finally {
     chatBusy.value = false;
+    void saveHistory();
   }
+}
+
+async function loadHistory() {
+  try {
+    historyItems.value = await invoke<WishHistoryItem[]>("wish_history_list");
+  } catch {
+    historyItems.value = [];
+  }
+}
+
+async function saveHistory() {
+  if (!pack.value) return;
+  const now = Math.floor(Date.now() / 1000);
+  if (!currentHistoryId.value) {
+    currentHistoryId.value = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    currentCreatedAt.value = now;
+  }
+  const item: WishHistoryItem = {
+    id: currentHistoryId.value,
+    created_at: currentCreatedAt.value || now,
+    updated_at: now,
+    name: pack.value.name,
+    mc: pack.value.mc || mc.value,
+    loader: pack.value.loader || loader.value,
+    prompt: prompt.value,
+    pack: pack.value,
+    messages: chatMessages.value,
+    instance_id: currentInst.value?.id ?? null,
+  };
+  try {
+    await invoke("wish_history_save", { item });
+    await loadHistory();
+  } catch {}
+}
+
+function restoreHistory(item: WishHistoryItem) {
+  currentHistoryId.value = item.id;
+  currentCreatedAt.value = item.created_at;
+  pack.value = item.pack;
+  prompt.value = item.prompt;
+  mc.value = item.mc || "1.21.1";
+  loader.value = item.loader || "neoforge";
+  chatMessages.value = [...item.messages];
+  currentInst.value = item.instance_id ? { id: item.instance_id } : null;
+  chosen.value = new Set(item.pack.mods.map(modKey));
+  fixLog.value = [];
+  refineReply.value = "";
+  failed.value = [];
+  errorMsg.value = "";
+  historyOpen.value = false;
+}
+
+async function deleteHistory(id: string) {
+  try {
+    await invoke("wish_history_delete", { id });
+  } catch {}
+  if (currentHistoryId.value === id) {
+    currentHistoryId.value = "";
+    currentCreatedAt.value = 0;
+  }
+  await loadHistory();
 }
 
 // 启动后监听退出/崩溃事件；90 秒内没退出就算启动成功，正常游玩不干预。
@@ -286,6 +371,7 @@ async function verifyAndFix(inst: { id: string }) {
   verifying.value = true;
   currentInst.value = inst;
   fixLog.value = [];
+  void saveHistory();
   try {
     for (let round = 1; round <= 2; round++) {
       phase.value = `第 ${round} 次启动检查`;
@@ -374,6 +460,7 @@ async function install() {
     errorMsg.value = String(e);
   } finally {
     installing.value = false;
+    void saveHistory();
     if (!cancelled.value && inst?.id) {
       if (autoFix.value) {
         void verifyAndFix(inst);
@@ -395,7 +482,10 @@ function openInstance() {
     <div class="wish-layout" :class="{ collapsed: !chatOpen }">
       <div class="wish-main">
         <header class="wish-head">
-          <h1>许愿整合包</h1>
+          <div class="wish-head-row">
+            <h1>许愿整合包</h1>
+            <button class="qx-btn" @click="historyOpen = true">历史（{{ historyItems.length }}）</button>
+          </div>
           <p class="hint">
             描述想和谁玩、要什么玩法、电脑配置如何，服务端会检索并补全前置，给出一份可安装清单。
             <strong>需要登录 QookiX 账号</strong>，每个自然日限生成 1 个整合包。
@@ -540,6 +630,30 @@ function openInstance() {
 
       <button v-if="pack && !chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
     </div>
+
+    <div v-if="historyOpen" class="history-mask" @click.self="historyOpen = false">
+      <div class="history-panel glass">
+        <div class="history-head">
+          <strong>生成历史</strong>
+          <button class="qx-btn" @click="historyOpen = false">关闭</button>
+        </div>
+        <p class="hint">保存在本机，点「继续」恢复清单和对话接着改。</p>
+        <div class="history-list">
+          <div v-if="!historyItems.length" class="history-empty">还没有历史记录。</div>
+          <div v-for="h in historyItems" :key="h.id" class="history-item">
+            <div class="history-info">
+              <strong>{{ h.name }}</strong>
+              <span>{{ h.mc }} / {{ h.loader }} · {{ h.pack.mods.length }} 个模组 · {{ h.messages.length }} 条对话</span>
+              <span>{{ new Date(h.updated_at * 1000).toLocaleString() }}</span>
+            </div>
+            <div class="history-btns">
+              <button class="qx-btn" @click="restoreHistory(h)">继续</button>
+              <button class="qx-btn qx-btn--danger" @click="deleteHistory(h.id)">删除</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -562,6 +676,12 @@ function openInstance() {
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+}
+.wish-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 .wish-head h1 {
   font-size: 20px;
@@ -815,6 +935,70 @@ function openInstance() {
   color: inherit;
   cursor: pointer;
   font-size: 12px;
+}
+
+/* 历史记录 */
+.history-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.history-panel {
+  width: min(620px, 88vw);
+  max-height: 76vh;
+  border-radius: 16px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.history-head strong {
+  font-size: 15px;
+}
+.history-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.history-empty {
+  font-size: 12px;
+  opacity: 0.6;
+  padding: 16px 0;
+  text-align: center;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: rgba(128, 128, 128, 0.1);
+}
+.history-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+.history-info span {
+  opacity: 0.65;
+}
+.history-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 @media (max-width: 1150px) {

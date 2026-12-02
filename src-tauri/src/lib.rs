@@ -30,6 +30,7 @@ pub fn commit_install_data(data: &std::path::Path, install: &std::path::Path) ->
 }
 mod install;
 mod wish_pack;
+mod wish_history;
 mod instances;
 mod keybinds_lang;
 mod java;
@@ -312,6 +313,10 @@ pub fn run() {
             wish_pack::wish_fix,
             wish_pack::wish_refine,
             wish_pack::wish_chat,
+            wish_history::wish_history_list,
+            wish_history::wish_history_save,
+            wish_history::wish_history_delete,
+            wish_history::wish_history_clear,
             // cloud sync
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_start_auth,
