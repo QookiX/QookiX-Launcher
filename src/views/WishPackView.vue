@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "../api";
 
@@ -34,6 +35,8 @@ const loading = ref(false);
 const pack = ref<WishPack | null>(null);
 const chosen = ref<Set<string>>(new Set());
 const installing = ref(false);
+const cancelled = ref(false);
+const router = useRouter();
 const progress = ref({ done: 0, total: 0, text: "" });
 const failed = ref<string[]>([]);
 const errorMsg = ref("");
@@ -79,14 +82,17 @@ async function install() {
   const list = pack.value.mods.filter((m) => chosen.value.has(modKey(m)));
   if (!list.length) return;
   installing.value = true;
+  cancelled.value = false;
   failed.value = [];
   const targetMc = pack.value.mc || mc.value;
   const targetLoader = pack.value.loader || loader.value;
   progress.value = { done: 0, total: list.length, text: "创建实例…" };
+  let inst: any = null;
   try {
     const name = (pack.value.name || "许愿整合包").slice(0, 40);
-    const inst = await api.createInstance(name, targetMc, targetLoader, null);
+    inst = await api.createInstance(name, targetMc, targetLoader, null);
     for (let i = 0; i < list.length; i++) {
+      if (cancelled.value) break;
       const m = list[i];
       const label = m.name_zh || m.name_en || m.id;
       progress.value = { done: i, total: list.length, text: `安装 ${i + 1}/${list.length}：${label}` };
@@ -103,13 +109,18 @@ async function install() {
       }
       progress.value = { done: i + 1, total: list.length, text: `已处理 ${i + 1}/${list.length}` };
     }
-    progress.value.text = failed.value.length
-      ? `完成，${failed.value.length} 个失败`
-      : "全部安装完成";
+    progress.value.text = cancelled.value
+      ? `已取消，已安装 ${progress.value.done}/${list.length}`
+      : failed.value.length
+        ? `完成，${failed.value.length} 个失败`
+        : "全部安装完成";
   } catch (e) {
     errorMsg.value = String(e);
   } finally {
     installing.value = false;
+    if (!cancelled.value && inst?.id) {
+      router.push({ name: "instance", params: { id: String(inst.id) } });
+    }
   }
 }
 </script>
@@ -187,6 +198,7 @@ async function install() {
         >
           {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
         </button>
+        <button v-if="installing" class="qx-btn" @click="cancelled = true">取消安装</button>
         <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
       </div>
 
