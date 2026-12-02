@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onUnmounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -33,7 +33,22 @@ interface WishFixResult {
   explanation: string;
 }
 
+// 网络拉取失败时的兜底；正常情况下用 version manifest 里的全部正式版。
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
+const versions = ref<string[]>(MC_VERSIONS);
+
+onMounted(async () => {
+  try {
+    const manifest = await api.getVersionManifest();
+    const list = manifest.versions
+      .filter((v) => v.type === "release" && /^\d+\.\d+(\.\d+)?$/.test(v.id))
+      .sort((a, b) => b.releaseTime.localeCompare(a.releaseTime))
+      .map((v) => v.id);
+    if (list.length) versions.value = list;
+  } catch {
+    // 离线时用兜底列表
+  }
+});
 
 const prompt = ref("");
 const mc = ref("1.21.1");
@@ -362,7 +377,7 @@ function openInstance() {
         <label class="wish-field">
           <span>版本</span>
           <select v-model="mc">
-            <option v-for="v in MC_VERSIONS" :key="v" :value="v">{{ v }}</option>
+            <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
           </select>
         </label>
         <label class="wish-field">
