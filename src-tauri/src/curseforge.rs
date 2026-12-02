@@ -50,20 +50,18 @@ fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
-async fn get(state: &AppState, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
-    let key = api_key(state)?;
-    // 发现页/详情页的 CurseForge 查询同样跟随「内容 API 镜像」设置
-    let mut url = format!("{}{path}", crate::mirror::content_api(state, "curseforge"));
-    if !params.is_empty() {
-        url.push('?');
-        url.push_str(
-            &params
-                .iter()
-                .map(|(k, v)| format!("{k}={}", crate::modrinth::urlencode(v)))
-                .collect::<Vec<_>>()
-                .join("&"),
-        );
-    }
+async fn get_from(
+    state: &AppState,
+    base: &str,
+    key: &str,
+    path: &str,
+    query: &str,
+) -> Result<Value, String> {
+    let url = if query.is_empty() {
+        format!("{base}{path}")
+    } else {
+        format!("{base}{path}?{query}")
+    };
     let resp = state
         .client
         .get(&url)
@@ -95,6 +93,34 @@ async fn get(state: &AppState, path: &str, params: &[(&str, String)]) -> Result<
         return Err(format!("CurseForge API 错误 (HTTP {status}): {reason}"));
     }
     Ok(body)
+}
+
+/// 镜像站缺资源/报错时自动重试官方源；两边都失败才返回明确错误。
+async fn get(state: &AppState, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
+    let key = api_key(state)?;
+    let query = params
+        .iter()
+        .map(|(k, v)| format!("{k}={}", crate::modrinth::urlencode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let base = crate::mirror::content_api(state, "curseforge");
+    let official = crate::mirror::content_api_from("", "curseforge");
+    let err_mirror = match get_from(state, &base, &key, path, &query).await {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    // Key 本身无效时重试官方没有意义
+    if base == official || err_mirror.contains("API Key 无效") {
+        return Err(err_mirror);
+    }
+    let err_official = match get_from(state, &official, &key, path, &query).await {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    Err(format!(
+        "CurseForge 镜像与官方源都找不到该资源（镜像：{}；官方：{}）",
+        err_mirror, err_official
+    ))
 }
 
 /// Fetch a single mod file's metadata (fileName, fileLength, downloadUrl) by project + file id.
@@ -542,14 +568,24 @@ pub fn build_manifest_contents(
     let mut records = Vec::new();
     for (pid, fid, fdata) in metas {
         let fname = fdata.get("fileName").and_then(|v| v.as_str()).unwrap_or("mod.jar").to_string();
-        if !fname.ends_with(".jar") {
+        if !fname.ends_with(".jar") || !crate::fsutil::is_safe_filename(&fname) {
             continue;
         }
         let fsize = fdata.get("fileLength").and_then(|v| v.as_u64()).unwrap_or(0);
+        // CF 文件元数据自带 SHA-1（algo=1），透传给下载层做完整性校验。
+        let sha1 = fdata
+            .get("hashes")
+            .and_then(|v| v.as_array())
+            .and_then(|hashes| {
+                hashes.iter().find(|h| h.get("algo").and_then(|a| a.as_u64()) == Some(1))
+            })
+            .and_then(|h| h.get("value").and_then(|v| v.as_str()))
+            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_string);
         items.push(crate::download::DownloadItem {
             url: file_download_url(fdata),
             dest: mods_dir.join(&fname),
-            sha1: None,
+            sha1,
             sha512: None,
             size: if fsize > 0 { Some(fsize) } else { None },
             label: fname.clone(),

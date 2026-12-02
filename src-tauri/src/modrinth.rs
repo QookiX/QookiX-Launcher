@@ -11,6 +11,31 @@ fn api(state: &AppState) -> String {
     crate::mirror::content_api(state, "modrinth")
 }
 
+/// 内容 API 请求：镜像站 404/超时/5xx 时自动重试官方源；
+/// 两边都失败时给出明确提示，而不是裸抛一个镜像的 HTTP 404。
+async fn get_json_fallback<T: serde::de::DeserializeOwned>(
+    state: &AppState,
+    path_query: &str,
+) -> Result<T, String> {
+    let base = api(state);
+    let official = crate::mirror::content_api_from("", "modrinth");
+    let err_mirror = match crate::download::get_json::<T>(&state.client, &format!("{base}{path_query}")).await {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    if base == official {
+        return Err(format!("Modrinth 官方源请求失败：{err_mirror}"));
+    }
+    let err_official = match crate::download::get_json::<T>(&state.client, &format!("{official}{path_query}")).await {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    Err(format!(
+        "镜像与官方源都找不到该资源（镜像：{}；官方：{}）",
+        err_mirror, err_official
+    ))
+}
+
 /// Browse / search projects on Modrinth.
 pub async fn search(
     state: &AppState,
@@ -39,16 +64,15 @@ pub async fn search(
     }
     // Modrinth expects `facets` to be a nested JSON array: [["project_type:mod"]]
     let facets_str = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
-    let url = format!(
-        "{}/search?query={}&limit={}&offset={}&index={}&facets={}",
-        api(state),
+    let path = format!(
+        "/search?query={}&limit={}&offset={}&index={}&facets={}",
         urlencode(query),
         limit,
         offset,
         index,
         urlencode(&facets_str)
     );
-    let body: Value = crate::download::get_json(&state.client, &url).await?;
+    let body: Value = get_json_fallback(state, &path).await?;
     let hits = body.get("hits").and_then(|h| h.as_array()).cloned().unwrap_or_default();
     let out: Vec<Value> = hits
         .iter()
@@ -88,7 +112,7 @@ pub async fn versions(
     mc_version: &str,
     loader: &str,
 ) -> Result<Vec<Value>, String> {
-    let mut url = format!("{}/project/{project_id}/version", api(state));
+    let mut path = format!("/project/{project_id}/version");
     let mut params: Vec<String> = Vec::new();
     if !mc_version.is_empty() {
         params.push(format!("game_versions={}", urlencode(&format!("[\"{mc_version}\"]"))));
@@ -97,10 +121,10 @@ pub async fn versions(
         params.push(format!("loaders={}", urlencode(&format!("[\"{loader}\"]"))));
     }
     if !params.is_empty() {
-        url.push('?');
-        url.push_str(&params.join("&"));
+        path.push('?');
+        path.push_str(&params.join("&"));
     }
-    let list: Vec<Value> = crate::download::get_json(&state.client, &url).await?;
+    let list: Vec<Value> = get_json_fallback(state, &path).await?;
     Ok(list
         .into_iter()
         .map(|v| {
@@ -206,7 +230,7 @@ pub async fn version_by_hash(state: &AppState, sha1: &str) -> Result<Option<Valu
 }
 
 pub async fn version(state: &AppState, version_id: &str) -> Result<Value, String> {
-    crate::download::get_json(&state.client, &format!("{}/version/{version_id}", api(state))).await
+    get_json_fallback(state, &format!("/version/{version_id}")).await
 }
 
 /// Primary downloadable file of a version (prefer `primary`, fallback first).
@@ -506,8 +530,7 @@ fn gallery_of(body: &Value) -> Vec<Value> {
 
 /// Fetch a single project's full info (used when opening a dependency).
 pub async fn project_info(state: &AppState, project_id: &str) -> Result<Value, String> {
-    let url = format!("{}/project/{project_id}", api(state));
-    let body: Value = crate::download::get_json(&state.client, &url).await?;
+    let body: Value = get_json_fallback(state, &format!("/project/{project_id}")).await?;
     let gallery = gallery_of(&body);
     Ok(json!({
         "provider": "modrinth",
