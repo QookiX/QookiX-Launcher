@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
+import { NButton, NCheckbox, NInput, NModal, NSelect } from "naive-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -96,6 +97,13 @@ function restoreSession() {
 // 网络拉取失败时的兜底；正常情况下用 version manifest 里的全部正式版。
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
 const versions = ref<string[]>(MC_VERSIONS);
+const versionOptions = computed(() => versions.value.map((v) => ({ label: v, value: v })));
+const loaderOptions = [
+  { label: "NeoForge", value: "neoforge" },
+  { label: "Fabric", value: "fabric" },
+  { label: "Forge", value: "forge" },
+  { label: "Quilt", value: "quilt" },
+];
 
 onMounted(async () => {
   restoreSession();
@@ -155,6 +163,7 @@ const chatBusy = ref(false);
 const pendingQuestion = ref("");
 
 const historyOpen = ref(false);
+const clearHistoryArmed = ref(false);
 const historyItems = ref<WishHistoryItem[]>([]);
 const currentHistoryId = ref("");
 const currentCreatedAt = ref(0);
@@ -365,10 +374,15 @@ async function clearChat() {
 }
 
 async function clearAllHistory() {
-  if (!confirm("确定清空所有许愿整合包历史吗？此操作不可恢复。")) return;
+  if (!clearHistoryArmed.value) {
+    clearHistoryArmed.value = true;
+    setTimeout(() => { clearHistoryArmed.value = false; }, 4000);
+    return;
+  }
   try {
     await invoke("wish_history_clear");
   } catch {}
+  clearHistoryArmed.value = false;
   currentHistoryId.value = "";
   currentCreatedAt.value = 0;
   await loadHistory();
@@ -376,7 +390,6 @@ async function clearAllHistory() {
 }
 
 function resetWorkspace() {
-  if (pack.value && !confirm("新建整合包会清空当前页面状态（历史记录保留），继续吗？")) return;
   prompt.value = "";
   mc.value = "1.21.1";
   loader.value = "neoforge";
@@ -666,8 +679,8 @@ function openInstance() {
           <div class="wish-head-row">
             <h1>许愿整合包</h1>
             <div class="head-actions">
-              <button class="qx-btn" @click="resetWorkspace">新建</button>
-              <button class="qx-btn" @click="historyOpen = true">历史（{{ historyItems.length }}）</button>
+              <NButton size="small" @click="resetWorkspace">新建</NButton>
+              <NButton size="small" @click="historyOpen = true">历史（{{ historyItems.length }}）</NButton>
             </div>
           </div>
           <p class="hint">
@@ -677,31 +690,25 @@ function openInstance() {
         </header>
 
         <section class="wish-form glass">
-          <textarea
-            v-model="prompt"
-            rows="3"
+          <NInput
+            v-model:value="prompt"
+            type="textarea"
+            :rows="3"
             placeholder="例如：想和两个朋友联机，要有机械动力和魔法类，电脑配置一般，别太大"
-            @keydown.ctrl.enter="generate"
-          ></textarea>
+            @keydown.ctrl.enter="generate()"
+          />
           <div class="wish-row">
             <label class="wish-field">
               <span>版本</span>
-              <select v-model="mc">
-                <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
-              </select>
+              <NSelect v-model:value="mc" :options="versionOptions" filterable style="width: 140px" />
             </label>
             <label class="wish-field">
               <span>加载器</span>
-              <select v-model="loader">
-                <option value="neoforge">NeoForge</option>
-                <option value="fabric">Fabric</option>
-                <option value="forge">Forge</option>
-                <option value="quilt">Quilt</option>
-              </select>
+              <NSelect v-model:value="loader" :options="loaderOptions" style="width: 130px" />
             </label>
-            <button class="qx-btn qx-btn--primary" :disabled="loading || !prompt.trim()" @click="generate()">
+            <NButton type="primary" :loading="loading" :disabled="loading || !prompt.trim()" @click="generate()">
               {{ loading ? "生成中…" : "生成清单" }}
-            </button>
+            </NButton>
           </div>
           <p v-if="errorMsg" class="wish-error">{{ errorMsg }}</p>
         </section>
@@ -718,12 +725,12 @@ function openInstance() {
 
           <ul class="wish-list">
             <li v-for="m in pack.mods" :key="modKey(m)" :class="{ dim: !chosen.has(modKey(m)) }">
-              <label>
-                <input type="checkbox" :checked="chosen.has(modKey(m))" @change="toggle(m)" />
+              <div class="wish-mod-row">
+                <NCheckbox :checked="chosen.has(modKey(m))" @update:checked="toggle(m)" />
                 <span class="wish-name">{{ m.name_zh || m.name_en }}</span>
                 <span class="wish-meta">{{ m.platform }} · {{ fmtDownloads(m.downloads) }}</span>
                 <span class="wish-reason">{{ m.reason }}</span>
-              </label>
+              </div>
             </li>
           </ul>
 
@@ -732,44 +739,43 @@ function openInstance() {
           </div>
 
           <div class="wish-actions">
-            <button
-              class="qx-btn qx-btn--primary"
+            <NButton
+              type="primary"
               :disabled="installing || verifying || chosen.size === 0"
               @click="install"
             >
               {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
-            </button>
-            <button v-if="installing" class="qx-btn" @click="cancelInstallFlow">取消安装</button>
+            </NButton>
+            <NButton v-if="installing" @click="cancelInstallFlow">取消安装</NButton>
             <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
           </div>
 
           <div class="wish-refine">
-            <input
-              v-model="refineInput"
-              type="text"
+            <NInput
+              v-model:value="refineInput"
               placeholder="继续提要求，例如：再加个地图模组，把魔法类去掉"
               :disabled="refining || installing || verifying"
               @keydown.enter="refine"
             />
-            <button
-              class="qx-btn"
+            <NButton
+              :loading="refining"
               :disabled="refining || !refineInput.trim() || installing || verifying"
               @click="refine"
             >
               {{ refining ? "修改中…" : "继续修改" }}
-            </button>
+            </NButton>
           </div>
           <p v-if="refineReply" class="wish-refine-reply">{{ refineReply }}</p>
 
-          <label class="wish-autofix">
-            <input type="checkbox" v-model="autoFix" :disabled="installing || verifying" />
-            装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）
-          </label>
+          <div class="wish-autofix">
+            <NCheckbox v-model:checked="autoFix" :disabled="installing || verifying" />
+            <span>装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）</span>
+          </div>
 
           <div v-if="fixLog.length" class="wish-verify">
             <div class="wish-verify-head">
               <strong>{{ phase || "自动检查记录" }}</strong>
-              <button class="qx-btn" @click="openInstance">打开实例详情</button>
+              <NButton size="small" @click="openInstance">打开实例详情</NButton>
             </div>
             <p v-for="(line, i) in fixLog" :key="i">{{ line }}</p>
           </div>
@@ -785,13 +791,13 @@ function openInstance() {
         <div class="chat-head">
           <strong>整合包助手</strong>
           <div class="head-actions">
-            <button
-              class="qx-btn"
+            <NButton
+              size="small"
               title="清空当前对话（不会删除历史）"
               :disabled="chatBusy || !chatMessages.length"
               @click="clearChat"
-            >清空</button>
-            <button class="qx-btn" title="收起对话栏" @click="chatOpen = false">›</button>
+            >清空</NButton>
+            <NButton size="small" title="收起对话栏" @click="chatOpen = false">›</NButton>
           </div>
         </div>
         <p class="chat-hint">
@@ -810,55 +816,55 @@ function openInstance() {
           <div v-if="chatBusy" class="chat-msg assistant typing">思考中…</div>
         </div>
         <div class="chat-input">
-          <input
-            v-model="chatInput"
-            type="text"
+          <NInput
+            v-model:value="chatInput"
             :placeholder="pack ? '问点什么…' : '描述你想要的整合包…'"
             :disabled="chatBusy"
             @keydown.enter="chatSend()"
           />
-          <button class="qx-btn qx-btn--primary" :disabled="chatBusy || !chatInput.trim()" @click="chatSend()">
+          <NButton type="primary" :disabled="chatBusy || !chatInput.trim()" @click="chatSend()">
             发送
-          </button>
+          </NButton>
         </div>
       </aside>
       </Transition>
 
       <Transition name="chat-reopen">
-        <button v-if="!chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
+        <NButton v-if="!chatOpen" class="chat-reopen" size="small" @click="chatOpen = true">AI 助手 ‹</NButton>
       </Transition>
     </div>
 
-    <div v-if="historyOpen" class="history-mask" @click.self="historyOpen = false">
-      <div class="history-panel glass">
-        <div class="history-head">
-          <strong>生成历史</strong>
-          <div class="head-actions">
-            <button
-              class="qx-btn qx-btn--danger"
-              :disabled="!historyItems.length"
-              @click="clearAllHistory"
-            >清空全部</button>
-            <button class="qx-btn" @click="historyOpen = false">关闭</button>
+    <NModal
+      :show="historyOpen"
+      preset="card"
+      title="生成历史"
+      style="width: min(620px, 88vw)"
+      @update:show="historyOpen = $event"
+    >
+      <div class="history-head">
+        <p class="hint" style="margin: 0">保存在本机，点「继续」恢复清单和对话接着改。</p>
+        <NButton
+          type="error"
+          size="small"
+          :disabled="!historyItems.length"
+          @click="clearAllHistory"
+        >{{ clearHistoryArmed ? "再点一次确认" : "清空全部" }}</NButton>
+      </div>
+      <div class="history-list">
+        <div v-if="!historyItems.length" class="history-empty">还没有历史记录。</div>
+        <div v-for="h in historyItems" :key="h.id" class="history-item">
+          <div class="history-info">
+            <strong>{{ h.name }}</strong>
+            <span>{{ h.mc }} / {{ h.loader }} · {{ h.pack.mods.length }} 个模组 · {{ h.messages.length }} 条对话</span>
+            <span>{{ new Date(h.updated_at * 1000).toLocaleString() }}</span>
           </div>
-        </div>
-        <p class="hint">保存在本机，点「继续」恢复清单和对话接着改。</p>
-        <div class="history-list">
-          <div v-if="!historyItems.length" class="history-empty">还没有历史记录。</div>
-          <div v-for="h in historyItems" :key="h.id" class="history-item">
-            <div class="history-info">
-              <strong>{{ h.name }}</strong>
-              <span>{{ h.mc }} / {{ h.loader }} · {{ h.pack.mods.length }} 个模组 · {{ h.messages.length }} 条对话</span>
-              <span>{{ new Date(h.updated_at * 1000).toLocaleString() }}</span>
-            </div>
-            <div class="history-btns">
-              <button class="qx-btn" @click="restoreHistory(h)">继续</button>
-              <button class="qx-btn qx-btn--danger" @click="deleteHistory(h.id)">删除</button>
-            </div>
+          <div class="history-btns">
+            <NButton size="small" @click="restoreHistory(h)">继续</NButton>
+            <NButton size="small" type="error" @click="deleteHistory(h.id)">删除</NButton>
           </div>
         </div>
       </div>
-    </div>
+    </NModal>
   </div>
 </template>
 
@@ -967,7 +973,7 @@ function openInstance() {
 .wish-list li:hover {
   background: rgba(128, 128, 128, 0.12);
 }
-.wish-list label {
+.wish-mod-row {
   display: flex;
   align-items: center;
   gap: 8px;
