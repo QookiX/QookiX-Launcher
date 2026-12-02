@@ -544,6 +544,13 @@ function launchAndWatch(id: string): Promise<{ label: string } | null> {
   });
 }
 
+function extractErrorExcerpt(log: string): string {
+  const hits = log.split(/\r?\n/).filter((line) =>
+    /ERROR|Exception|Caused by|Requested by|Actual version|Mod ID|Missing|duplicate|reads more than one/i.test(line),
+  );
+  return hits.slice(-70).join("\n").slice(0, 7000);
+}
+
 async function applyFix(inst: { id: string }): Promise<boolean> {
   phase.value = "分析崩溃原因";
   try {
@@ -587,8 +594,9 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         causes: (diag?.causes || []).map((c: any) => c.title),
         affected_mods: diag?.affected_mods || [],
         log_tail: [
-          diag ? JSON.stringify(diag).slice(0, 6000) : "",
-          diagTail,
+          extractErrorExcerpt(diagTail),
+          diag ? JSON.stringify(diag).slice(0, 2500) : "",
+          diagTail.slice(-3000),
         ].filter(Boolean).join("\n").slice(0, 12000),
       },
       installed: installed.map(({ filename, ...rest }) => rest),
