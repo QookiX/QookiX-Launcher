@@ -342,7 +342,7 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         causes: (diag?.causes || []).map((c: any) => c.title),
         affected_mods: diag?.affected_mods || [],
         log_tail: diag
-          ? [diag.reason, diag.excerpt, ...(diag.stacktrace || [])].join("\n").slice(0, 6000) || diagTail
+          ? JSON.stringify(diag).slice(0, 12000) || diagTail
           : diagTail,
       },
       installed: installed.map(({ filename, ...rest }) => rest),
@@ -436,9 +436,14 @@ async function install() {
         progress.value = { done, total: list.length, text: `安装 ${done + 1}/${list.length}：${label}` };
         try {
           const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
-          const v = res.versions?.[0];
+          const all: any[] = res.versions || [];
+          const want = targetLoader.toLowerCase();
+          // 不能用 versions[0]：镜像/官方返回的顺序不保证按 loader 排，
+          // 装错平台的 mod 会在启动时报一堆 fabric_api_* MISSING。
+          const v = all.find((x) => (x.loaders || []).some((l: string) => l.toLowerCase() === want))
+            || all.find((x) => !(x.loaders || []).length);
           if (!v) {
-            failed.value.push(`${label}：没有适配 ${targetMc} / ${targetLoader} 的版本`);
+            failed.value.push(`${label}：没有适配 ${targetMc} / ${targetLoader} 的版本（${all.length} 个候选均不匹配）`);
           } else {
             await api.installContent(inst.id, m.platform, m.id, v.id, "mod");
           }
