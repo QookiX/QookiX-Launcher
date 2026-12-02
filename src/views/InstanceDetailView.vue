@@ -475,6 +475,15 @@ watch(
           <template #icon><IconPlay /></template>
           {{ t("instanceDetail.launchGame") }}
         </NButton>
+        <NButton
+          v-if="instance.installed"
+          :disabled="installingGame"
+          title="重新安装游戏本体（启动提示缺少游戏文件时点这里）"
+          @click="installGame"
+        >
+          <template #icon><IconPlay /></template>
+          {{ installingGame ? t("instanceDetail.installing") : t("instanceDetail.installGame") }}
+        </NButton>
         <button
           class="qx-btn pin"
           :class="{ active: pins.isPinned(homePinId) }"
