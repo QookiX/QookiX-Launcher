@@ -94,7 +94,7 @@ pub async fn launch_game(
     // "The patched Minecraft jar is missing"。检测并自动修复。
     let libs_dir = crate::paths::libraries_dir(state);
     if let Some(missing) = crate::install::version_json_missing_local_lib(&version_json, &libs_dir) {
-        let _ = app.emit("launch::log", serde_json::json!({
+        let _ = app.emit("launch://log", serde_json::json!({
             "instanceId": &instance.id, "stream": "out",
             "line": format!("[修复] 本地库 {missing} 缺失，正在重新执行安装任务…")
         }));
@@ -435,9 +435,14 @@ async fn stream_output(
         use tokio::io::AsyncBufReadExt;
         let mut reader = tokio::io::BufReader::new(reader);
         let mut buf: Vec<u8> = Vec::new();
+        // 单行上限 1 MiB：-mod 或异常进程可能吐出无换行巨行，别让它无限占内存/撑爆事件
+        const MAX_LINE: u64 = 1024 * 1024;
         loop {
             buf.clear();
-            match reader.read_until(b'\n', &mut buf).await {
+            match tokio::io::AsyncReadExt::take(&mut reader, MAX_LINE)
+                .read_until(b'\n', &mut buf)
+                .await
+            {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {}
             }
@@ -677,7 +682,7 @@ async fn pick_java(
     }
 
     let detected = get_detected_java(state).await;
-    let _ = app.emit("launch//log", serde_json::json!({
+    let _ = app.emit("launch://log", serde_json::json!({
         "instanceId": instance.id,
         "stream": "out",
         "line": format!("[诊断] 检测到 {} 个 Java: {:?}", detected.len(),
@@ -1011,9 +1016,19 @@ pub(crate) fn resolve_classpath_entries(
                 crate::models::maven_to_path(&lib.name).map(|p| p.to_string_lossy().to_string())
             });
         if let Some(rel) = rel {
+            // 版本 JSON 来自远端：artifact.path 必须是 Maven 相对路径，
+            // 拒绝绝对路径与 .. 组件，否则 classpath 可指向库目录外加载任意 jar。
+            let rel_path = std::path::Path::new(&rel);
+            if rel_path.is_absolute()
+                || rel_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+            {
+                continue;
+            }
             out.push(ClasspathEntry {
                 name: lib.name.clone(),
-                path: libs_dir.join(rel),
+                path: libs_dir.join(rel_path),
                 sha1: artifact.map(|a| a.sha1.clone()).filter(|s| !s.is_empty()),
                 size: artifact.map(|a| a.size).filter(|s| *s > 0),
             });
@@ -1155,7 +1170,7 @@ fn build_args(ctx: &LaunchContext) -> Vec<String> {
     }
 
     // custom jvm args
-    args.extend(split_args(&instance.jvm_args.clone().or(Some(settings.jvm_args.clone())).unwrap_or_default()));
+    args.extend(crate::util::split_quoted_args(&instance.jvm_args.clone().or(Some(settings.jvm_args.clone())).unwrap_or_default()));
 
     // main class
     let main_class = ctx
@@ -1189,9 +1204,9 @@ fn build_args(ctx: &LaunchContext) -> Vec<String> {
         }
     }
     if let Some(legacy) = &ctx.version_json.minecraft_arguments {
-        game_args.extend(split_args(legacy).into_iter().map(|s| substitute(&s, ctx, &mut features)));
+        game_args.extend(crate::util::split_quoted_args(legacy).into_iter().map(|s| substitute(&s, ctx, &mut features)));
     }
-    game_args.extend(split_args(&settings.game_args));
+    game_args.extend(crate::util::split_quoted_args(&settings.game_args));
 
     // quick play: directly join a singleplayer world (Minecraft 1.20.2+)
     if let Some(world) = &ctx.world {
@@ -1214,6 +1229,28 @@ fn build_args(ctx: &LaunchContext) -> Vec<String> {
             args.push("--port".into());
             args.push(port.to_string());
         }
+    }
+
+    // 旧安装器生成的 version.json 可能把 vanilla 参数整组写了两遍，
+    // ModLauncher 会直接报 MultipleArgumentsForOptionException（gameDir 重复）。
+    // 只在确实检测到重复 --username 时按选项去重，避免影响正常参数。
+    if game_args.iter().filter(|a| a.as_str() == "--username").count() > 1 {
+        let mut seen = std::collections::HashSet::new();
+        let mut deduped: Vec<String> = Vec::with_capacity(game_args.len());
+        let mut i = 0;
+        while i < game_args.len() {
+            let cur = game_args[i].clone();
+            if cur.starts_with("--") && !seen.insert(cur.clone()) {
+                i += 1;
+                if i < game_args.len() && !game_args[i].starts_with('-') {
+                    i += 1;
+                }
+                continue;
+            }
+            deduped.push(cur);
+            i += 1;
+        }
+        game_args = deduped;
     }
 
     args.extend(game_args);
@@ -1254,28 +1291,6 @@ fn supports_quick_play(mc_version: &str) -> bool {
         [major, ..] => major >= &2,
         _ => false,
     }
-}
-
-/// Split a string of args on whitespace, respecting double quotes.
-fn split_args(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_quote = false;
-    for c in input.chars() {
-        match c {
-            '"' => in_quote = !in_quote,
-            c if c.is_whitespace() && !in_quote => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 fn substitute(input: &str, ctx: &LaunchContext, features: &mut HashMap<String, bool>) -> String {

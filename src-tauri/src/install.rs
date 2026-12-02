@@ -425,6 +425,11 @@ async fn install_game_inner(
         let asset_index: AssetIndexFile = serde_json::from_str(&index_text).map_err(|e| e.to_string())?;
         let mut asset_items: Vec<DownloadItem> = Vec::new();
         for (name, obj) in &asset_index.objects {
+            // 资源索引来自远端，哈希字段必须先按 SHA-1 格式校验再切片，
+            // 否则短串会在 ASCII 边界上 panic，非十六进制内容也会拼出错误路径。
+            if obj.hash.len() != 40 || !obj.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
             let dest = crate::paths::assets_objects_dir(state)
                 .join(&obj.hash[0..2])
                 .join(&obj.hash);
@@ -1383,9 +1388,19 @@ async fn forge_patch(
     if let Some(vanilla_args) = &vanilla.arguments {
         match &mut patched.arguments {
             Some(pa) => {
-                let mut merged = vanilla_args.game.clone().unwrap_or_default();
-                merged.extend(pa.game.take().unwrap_or_default());
-                pa.game = Some(merged);
+                // 新版 NeoForge/Forge 的 version.json 自带完整 vanilla game args，
+                // 前面的合并逻辑已经识别并整组替换过；这里再拼一次会让
+                // ModLauncher 报 MultipleArgumentsForOptionException（gameDir 重复）。
+                let already_full = pa.game.as_ref().map_or(false, |g| {
+                    g.iter().any(|av| {
+                        matches!(av, ArgumentValue::Str(s) if s == "--username")
+                    })
+                });
+                if !already_full {
+                    let mut merged = vanilla_args.game.clone().unwrap_or_default();
+                    merged.extend(pa.game.take().unwrap_or_default());
+                    pa.game = Some(merged);
+                }
             }
             None => patched.arguments = Some(vanilla_args.clone()),
         }
