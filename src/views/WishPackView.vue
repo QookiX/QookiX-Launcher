@@ -893,7 +893,7 @@ function openInstance() {
           {{ pack ? `已带入当前清单${fixLog.length ? "与启动记录" : ""}，只回答不改动` : "直接描述你想要的整合包，我会检索并在这里回显执行轨迹" }}
         </p>
         <div class="chat-settings">
-          <NCheckbox v-model:checked="clarifyEnabled" :disabled="!!pack || chatBusy">生成前先确认需求</NCheckbox>
+          <NCheckbox v-model:checked="clarifyEnabled" :disabled="!!pack || chatBusy">生成前确认需求</NCheckbox>
           <span class="chat-settings-label">最多</span>
           <NInputNumber
             v-model:value="maxClarify"
@@ -901,7 +901,7 @@ function openInstance() {
             :max="5"
             :disabled="!!pack || chatBusy || !clarifyEnabled"
             size="small"
-            style="width: 62px"
+            style="width: 86px; flex-shrink: 0"
           />
           <span class="chat-settings-label">次</span>
         </div>
@@ -1231,12 +1231,14 @@ function openInstance() {
 .chat-settings {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 11px;
   opacity: 0.85;
 }
 .chat-settings-label {
   opacity: 0.7;
+  white-space: nowrap;
 }
 .ask-card {
   align-self: stretch;
