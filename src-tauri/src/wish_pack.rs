@@ -256,3 +256,69 @@ pub async fn wish_refine(
         .await
         .map_err(|e| format!("解析修改结果失败: {e}"))
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Serialize)]
+struct WishChatReq<'a> {
+    question: &'a str,
+    pack: &'a WishPack,
+    crash_summary: &'a str,
+    history: Vec<WishChatMessage>,
+}
+
+#[derive(Deserialize)]
+struct WishChatResp {
+    answer: String,
+}
+
+/// 带当前清单上下文的只读问答；不执行任何修改动作。
+#[tauri::command]
+pub async fn wish_chat(
+    state: State<'_, AppState>,
+    question: String,
+    pack: WishPack,
+    crash_summary: String,
+    history: Vec<WishChatMessage>,
+) -> Result<String, String> {
+    let token = api::current_access_token(&state)
+        .await
+        .map_err(|e| if e.code == "not_logged_in" || e.status == 401 {
+            "对话需要先登录 QookiX 账号".to_string()
+        } else {
+            e.message
+        })?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("初始化请求失败: {e}"))?;
+    let resp = client
+        .post(format!("{WISH_BASE}/pack/wish/chat"))
+        .bearer_auth(token)
+        .json(&WishChatReq {
+            question: &question,
+            pack: &pack,
+            crash_summary: &crash_summary,
+            history,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("连接对话服务失败: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 401 {
+            return Err("登录已失效，请重新登录 QookiX 账号".into());
+        }
+        return Err(format!("对话服务返回 {}: {}", status.as_u16(),
+            body.chars().take(160).collect::<String>()));
+    }
+    resp.json::<WishChatResp>()
+        .await
+        .map(|r| r.answer)
+        .map_err(|e| format!("解析对话结果失败: {e}"))
+}

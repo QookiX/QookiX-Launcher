@@ -311,6 +311,7 @@ pub fn run() {
             wish_pack::wish_generate,
             wish_pack::wish_fix,
             wish_pack::wish_refine,
+            wish_pack::wish_chat,
             // cloud sync
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_start_auth,

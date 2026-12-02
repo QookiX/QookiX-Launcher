@@ -33,6 +33,11 @@ interface WishFixResult {
   explanation: string;
 }
 
+interface ChatMsg {
+  role: "user" | "assistant";
+  content: string;
+}
+
 // 网络拉取失败时的兜底；正常情况下用 version manifest 里的全部正式版。
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
 const versions = ref<string[]>(MC_VERSIONS);
@@ -72,6 +77,12 @@ const verifying = ref(false);
 const phase = ref("");
 const fixLog = ref<string[]>([]);
 const currentInst = ref<{ id: string } | null>(null);
+
+const chatOpen = ref(true);
+const chatMessages = ref<ChatMsg[]>([]);
+const chatInput = ref("");
+const chatBusy = ref(false);
+
 let unlisteners: Array<() => void> = [];
 
 onUnmounted(() => {
@@ -103,6 +114,7 @@ async function generate() {
   fixLog.value = [];
   refineReply.value = "";
   refineInput.value = "";
+  chatMessages.value = [];
   try {
     const p = await invoke<WishPack>("wish_generate", {
       prompt: prompt.value,
@@ -145,6 +157,28 @@ async function refine() {
     errorMsg.value = String(e);
   } finally {
     refining.value = false;
+  }
+}
+
+async function chatSend() {
+  const question = chatInput.value.trim();
+  if (!pack.value || !question || chatBusy.value) return;
+  const history = chatMessages.value.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: m.content }));
+  chatMessages.value.push({ role: "user", content: question });
+  chatInput.value = "";
+  chatBusy.value = true;
+  try {
+    const answer = await invoke<string>("wish_chat", {
+      question,
+      pack: pack.value,
+      crash_summary: fixLog.value.join("\n"),
+      history,
+    });
+    chatMessages.value.push({ role: "assistant", content: answer });
+  } catch (e) {
+    chatMessages.value.push({ role: "assistant", content: `出错：${String(e).slice(0, 140)}` });
+  } finally {
+    chatBusy.value = false;
   }
 }
 
@@ -358,126 +392,176 @@ function openInstance() {
 
 <template>
   <div class="qx-page wish-page">
-    <header class="wish-head">
-      <h1>许愿整合包</h1>
-      <p class="hint">
-        描述想和谁玩、要什么玩法、电脑配置如何，服务端会检索并补全前置，给出一份可安装清单。
-        <strong>需要登录 QookiX 账号</strong>，每个自然日限生成 1 个整合包。
-      </p>
-    </header>
+    <div class="wish-layout" :class="{ collapsed: !chatOpen }">
+      <div class="wish-main">
+        <header class="wish-head">
+          <h1>许愿整合包</h1>
+          <p class="hint">
+            描述想和谁玩、要什么玩法、电脑配置如何，服务端会检索并补全前置，给出一份可安装清单。
+            <strong>需要登录 QookiX 账号</strong>，每个自然日限生成 1 个整合包。
+          </p>
+        </header>
 
-    <section class="wish-form glass">
-      <textarea
-        v-model="prompt"
-        rows="3"
-        placeholder="例如：想和两个朋友联机，要有机械动力和魔法类，电脑配置一般，别太大"
-        @keydown.ctrl.enter="generate"
-      ></textarea>
-      <div class="wish-row">
-        <label class="wish-field">
-          <span>版本</span>
-          <select v-model="mc">
-            <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
-          </select>
-        </label>
-        <label class="wish-field">
-          <span>加载器</span>
-          <select v-model="loader">
-            <option value="neoforge">NeoForge</option>
-            <option value="fabric">Fabric</option>
-            <option value="forge">Forge</option>
-            <option value="quilt">Quilt</option>
-          </select>
-        </label>
-        <button class="qx-btn qx-btn--primary" :disabled="loading || !prompt.trim()" @click="generate">
-          {{ loading ? "生成中…" : "生成清单" }}
-        </button>
-      </div>
-      <p v-if="errorMsg" class="wish-error">{{ errorMsg }}</p>
-    </section>
+        <section class="wish-form glass">
+          <textarea
+            v-model="prompt"
+            rows="3"
+            placeholder="例如：想和两个朋友联机，要有机械动力和魔法类，电脑配置一般，别太大"
+            @keydown.ctrl.enter="generate"
+          ></textarea>
+          <div class="wish-row">
+            <label class="wish-field">
+              <span>版本</span>
+              <select v-model="mc">
+                <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
+              </select>
+            </label>
+            <label class="wish-field">
+              <span>加载器</span>
+              <select v-model="loader">
+                <option value="neoforge">NeoForge</option>
+                <option value="fabric">Fabric</option>
+                <option value="forge">Forge</option>
+                <option value="quilt">Quilt</option>
+              </select>
+            </label>
+            <button class="qx-btn qx-btn--primary" :disabled="loading || !prompt.trim()" @click="generate">
+              {{ loading ? "生成中…" : "生成清单" }}
+            </button>
+          </div>
+          <p v-if="errorMsg" class="wish-error">{{ errorMsg }}</p>
+        </section>
 
-    <section v-if="pack" class="wish-result glass">
-      <div class="wish-result-head">
-        <h2>{{ pack.name }}</h2>
-        <span class="hint">
-          {{ pack.mods.length }} 个模组 · 预计 {{ pack.estimated?.ram_gb || "-" }}GB 内存 ·
-          {{ pack.estimated?.download_mb || "-" }}MB 下载
-        </span>
-      </div>
-      <p v-if="pack.keywords?.length" class="hint">检索词：{{ pack.keywords.join(" / ") }}</p>
+        <section v-if="pack" class="wish-result glass">
+          <div class="wish-result-head">
+            <h2>{{ pack.name }}</h2>
+            <span class="hint">
+              {{ pack.mods.length }} 个模组 · 预计 {{ pack.estimated?.ram_gb || "-" }}GB 内存 ·
+              {{ pack.estimated?.download_mb || "-" }}MB 下载
+            </span>
+          </div>
+          <p v-if="pack.keywords?.length" class="hint">检索词：{{ pack.keywords.join(" / ") }}</p>
 
-      <ul class="wish-list">
-        <li v-for="m in pack.mods" :key="modKey(m)" :class="{ dim: !chosen.has(modKey(m)) }">
-          <label>
-            <input type="checkbox" :checked="chosen.has(modKey(m))" @change="toggle(m)" />
-            <span class="wish-name">{{ m.name_zh || m.name_en }}</span>
-            <span class="wish-meta">{{ m.platform }} · {{ fmtDownloads(m.downloads) }}</span>
-            <span class="wish-reason">{{ m.reason }}</span>
+          <ul class="wish-list">
+            <li v-for="m in pack.mods" :key="modKey(m)" :class="{ dim: !chosen.has(modKey(m)) }">
+              <label>
+                <input type="checkbox" :checked="chosen.has(modKey(m))" @change="toggle(m)" />
+                <span class="wish-name">{{ m.name_zh || m.name_en }}</span>
+                <span class="wish-meta">{{ m.platform }} · {{ fmtDownloads(m.downloads) }}</span>
+                <span class="wish-reason">{{ m.reason }}</span>
+              </label>
+            </li>
+          </ul>
+
+          <div v-if="pack.warnings?.length" class="wish-warn">
+            <p v-for="w in pack.warnings" :key="w">⚠ {{ w }}</p>
+          </div>
+
+          <div class="wish-actions">
+            <button
+              class="qx-btn qx-btn--primary"
+              :disabled="installing || verifying || chosen.size === 0"
+              @click="install"
+            >
+              {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
+            </button>
+            <button v-if="installing" class="qx-btn" @click="cancelled = true">取消安装</button>
+            <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
+          </div>
+
+          <div class="wish-refine">
+            <input
+              v-model="refineInput"
+              type="text"
+              placeholder="继续提要求，例如：再加个地图模组，把魔法类去掉"
+              :disabled="refining || installing || verifying"
+              @keydown.enter="refine"
+            />
+            <button
+              class="qx-btn"
+              :disabled="refining || !refineInput.trim() || installing || verifying"
+              @click="refine"
+            >
+              {{ refining ? "修改中…" : "继续修改" }}
+            </button>
+          </div>
+          <p v-if="refineReply" class="wish-refine-reply">{{ refineReply }}</p>
+
+          <label class="wish-autofix">
+            <input type="checkbox" v-model="autoFix" :disabled="installing || verifying" />
+            装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）
           </label>
-        </li>
-      </ul>
 
-      <div v-if="pack.warnings?.length" class="wish-warn">
-        <p v-for="w in pack.warnings" :key="w">⚠ {{ w }}</p>
+          <div v-if="fixLog.length" class="wish-verify">
+            <div class="wish-verify-head">
+              <strong>{{ phase || "自动检查记录" }}</strong>
+              <button class="qx-btn" @click="openInstance">打开实例详情</button>
+            </div>
+            <p v-for="(line, i) in fixLog" :key="i">{{ line }}</p>
+          </div>
+
+          <ul v-if="failed.length" class="wish-fail">
+            <li v-for="f in failed" :key="f">✗ {{ f }}</li>
+          </ul>
+        </section>
       </div>
 
-      <div class="wish-actions">
-        <button
-          class="qx-btn qx-btn--primary"
-          :disabled="installing || verifying || chosen.size === 0"
-          @click="install"
-        >
-          {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
-        </button>
-        <button v-if="installing" class="qx-btn" @click="cancelled = true">取消安装</button>
-        <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
-      </div>
-
-      <div class="wish-refine">
-        <input
-          v-model="refineInput"
-          type="text"
-          placeholder="继续提要求，例如：再加个地图模组，把魔法类去掉"
-          :disabled="refining || installing || verifying"
-          @keydown.enter="refine"
-        />
-        <button
-          class="qx-btn"
-          :disabled="refining || !refineInput.trim() || installing || verifying"
-          @click="refine"
-        >
-          {{ refining ? "修改中…" : "继续修改" }}
-        </button>
-      </div>
-      <p v-if="refineReply" class="wish-refine-reply">{{ refineReply }}</p>
-
-      <label class="wish-autofix">
-        <input type="checkbox" v-model="autoFix" :disabled="installing || verifying" />
-        装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）
-      </label>
-
-      <div v-if="fixLog.length" class="wish-verify">
-        <div class="wish-verify-head">
-          <strong>{{ phase || "自动检查记录" }}</strong>
-          <button class="qx-btn" @click="openInstance">打开实例详情</button>
+      <aside v-if="pack && chatOpen" class="wish-chat glass">
+        <div class="chat-head">
+          <strong>整合包助手</strong>
+          <button class="qx-btn" title="收起对话栏" @click="chatOpen = false">›</button>
         </div>
-        <p v-for="(line, i) in fixLog" :key="i">{{ line }}</p>
-      </div>
+        <p class="chat-hint">已带入当前清单{{ fixLog.length ? "与启动记录" : "" }}，只回答不改动。</p>
+        <div class="chat-messages">
+          <div v-if="!chatMessages.length" class="chat-empty">
+            可以问：这个包会爆内存吗？为什么要装这个 mod？启动报错是什么意思？
+          </div>
+          <div
+            v-for="(m, i) in chatMessages"
+            :key="i"
+            class="chat-msg"
+            :class="m.role"
+          >{{ m.content }}</div>
+          <div v-if="chatBusy" class="chat-msg assistant typing">思考中…</div>
+        </div>
+        <div class="chat-input">
+          <input
+            v-model="chatInput"
+            type="text"
+            placeholder="问点什么…"
+            :disabled="chatBusy"
+            @keydown.enter="chatSend"
+          />
+          <button class="qx-btn qx-btn--primary" :disabled="chatBusy || !chatInput.trim()" @click="chatSend">
+            发送
+          </button>
+        </div>
+      </aside>
 
-      <ul v-if="failed.length" class="wish-fail">
-        <li v-for="f in failed" :key="f">✗ {{ f }}</li>
-      </ul>
-    </section>
+      <button v-if="pack && !chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .wish-page {
+  padding: 18px 20px 32px;
+  overflow-y: auto;
+}
+.wish-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: start;
+}
+.wish-layout.collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wish-main {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 20px 32px;
-  overflow-y: auto;
+  min-width: 0;
 }
 .wish-head h1 {
   font-size: 20px;
@@ -642,5 +726,111 @@ function openInstance() {
   margin: 8px 0 0;
   color: #f56c6c;
   font-size: 12px;
+}
+
+/* 右侧对话栏 */
+.wish-chat {
+  position: sticky;
+  top: 8px;
+  height: calc(100vh - 150px);
+  min-height: 360px;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chat-head strong {
+  font-size: 14px;
+}
+.chat-hint {
+  margin: 0;
+  font-size: 11px;
+  opacity: 0.65;
+}
+.chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+.chat-empty {
+  font-size: 12px;
+  opacity: 0.55;
+  line-height: 1.6;
+  padding: 8px 4px;
+}
+.chat-msg {
+  max-width: 94%;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.chat-msg.user {
+  align-self: flex-end;
+  background: rgba(224, 140, 52, 0.2);
+}
+.chat-msg.assistant {
+  align-self: flex-start;
+  background: rgba(128, 128, 128, 0.14);
+}
+.chat-msg.typing {
+  opacity: 0.6;
+}
+.chat-input {
+  display: flex;
+  gap: 6px;
+}
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: rgba(0, 0, 0, 0.12);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.chat-reopen {
+  position: fixed;
+  right: 16px;
+  top: 62px;
+  z-index: 20;
+  border-radius: 18px;
+  padding: 6px 12px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  background: rgba(24, 24, 24, 0.85);
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+@media (max-width: 1150px) {
+  .wish-layout,
+  .wish-layout.collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wish-chat {
+    position: fixed;
+    right: 12px;
+    top: 52px;
+    bottom: 74px;
+    width: min(360px, 82vw);
+    height: auto;
+    z-index: 40;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
 }
 </style>
