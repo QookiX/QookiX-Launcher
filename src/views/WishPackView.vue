@@ -91,6 +91,16 @@ async function install() {
   try {
     const name = (pack.value.name || "许愿整合包").slice(0, 40);
     inst = await api.createInstance(name, targetMc, targetLoader, null);
+    progress.value = { done: 0, total: list.length, text: "安装游戏本体…" };
+    try {
+      await api.installGame(inst.id);
+    } catch (e) {
+      failed.value.push(`游戏本体：${String(e).slice(0, 90)}`);
+    }
+    if (cancelled.value) {
+      progress.value.text = "已取消，游戏本体已处理，跳过模组安装";
+      return;
+    }
     for (let i = 0; i < list.length; i++) {
       if (cancelled.value) break;
       const m = list[i];
