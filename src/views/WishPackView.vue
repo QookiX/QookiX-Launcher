@@ -355,6 +355,54 @@ async function deleteHistory(id: string) {
   await loadHistory();
 }
 
+async function clearChat() {
+  if (chatBusy.value) return;
+  chatMessages.value = [];
+  chatInput.value = "";
+  pendingQuestion.value = "";
+  saveSession();
+  if (currentHistoryId.value) await saveHistory();
+}
+
+async function clearAllHistory() {
+  if (!confirm("确定清空所有许愿整合包历史吗？此操作不可恢复。")) return;
+  try {
+    await invoke("wish_history_clear");
+  } catch {}
+  currentHistoryId.value = "";
+  currentCreatedAt.value = 0;
+  await loadHistory();
+  saveSession();
+}
+
+function resetWorkspace() {
+  if (pack.value && !confirm("新建整合包会清空当前页面状态（历史记录保留），继续吗？")) return;
+  prompt.value = "";
+  mc.value = "1.21.1";
+  loader.value = "neoforge";
+  pack.value = null;
+  chosen.value = new Set();
+  chatMessages.value = [];
+  chatInput.value = "";
+  chatBusy.value = false;
+  pendingQuestion.value = "";
+  fixLog.value = [];
+  refineInput.value = "";
+  refineReply.value = "";
+  failed.value = [];
+  errorMsg.value = "";
+  phase.value = "";
+  currentHistoryId.value = "";
+  currentCreatedAt.value = 0;
+  currentInst.value = null;
+  installing.value = false;
+  verifying.value = false;
+  cancelled.value = false;
+  chatOpen.value = true;
+  saveSession();
+  if (route.query.history) router.replace({ path: "/toolbox/wish" });
+}
+
 // 启动后监听退出/崩溃事件；90 秒内没退出就算启动成功，正常游玩不干预。
 function launchAndWatch(id: string): Promise<{ label: string } | null> {
   return new Promise((resolve) => {
@@ -617,7 +665,10 @@ function openInstance() {
         <header class="wish-head">
           <div class="wish-head-row">
             <h1>许愿整合包</h1>
-            <button class="qx-btn" @click="historyOpen = true">历史（{{ historyItems.length }}）</button>
+            <div class="head-actions">
+              <button class="qx-btn" @click="resetWorkspace">新建</button>
+              <button class="qx-btn" @click="historyOpen = true">历史（{{ historyItems.length }}）</button>
+            </div>
           </div>
           <p class="hint">
             描述想和谁玩、要什么玩法、电脑配置如何，服务端会检索并补全前置，给出一份可安装清单。
@@ -733,7 +784,15 @@ function openInstance() {
       <aside v-if="chatOpen" class="wish-chat glass">
         <div class="chat-head">
           <strong>整合包助手</strong>
-          <button class="qx-btn" title="收起对话栏" @click="chatOpen = false">›</button>
+          <div class="head-actions">
+            <button
+              class="qx-btn"
+              title="清空当前对话（不会删除历史）"
+              :disabled="chatBusy || !chatMessages.length"
+              @click="clearChat"
+            >清空</button>
+            <button class="qx-btn" title="收起对话栏" @click="chatOpen = false">›</button>
+          </div>
         </div>
         <p class="chat-hint">
           {{ pack ? `已带入当前清单${fixLog.length ? "与启动记录" : ""}，只回答不改动` : "直接描述你想要的整合包，我会检索并在这里回显执行轨迹" }}
@@ -774,7 +833,14 @@ function openInstance() {
       <div class="history-panel glass">
         <div class="history-head">
           <strong>生成历史</strong>
-          <button class="qx-btn" @click="historyOpen = false">关闭</button>
+          <div class="head-actions">
+            <button
+              class="qx-btn qx-btn--danger"
+              :disabled="!historyItems.length"
+              @click="clearAllHistory"
+            >清空全部</button>
+            <button class="qx-btn" @click="historyOpen = false">关闭</button>
+          </div>
         </div>
         <p class="hint">保存在本机，点「继续」恢复清单和对话接着改。</p>
         <div class="history-list">
@@ -821,6 +887,11 @@ function openInstance() {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .wish-head h1 {
   font-size: 20px;
