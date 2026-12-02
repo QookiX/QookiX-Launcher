@@ -29,7 +29,8 @@ interface WishPack {
 }
 
 interface WishFixResult {
-  remove: { platform: string; id: string; name: string }[];
+  strategy?: "add_dependencies" | "remove_incompatible" | "remove_conflict" | "none";
+  remove: { platform: string; id: string; name: string; required?: boolean }[];
   add: string[];
   explanation: string;
 }
@@ -91,6 +92,7 @@ const autoFix = ref(true);
 const verifying = ref(false);
 const phase = ref("");
 const fixLog = ref<string[]>([]);
+const removedTotal = ref(0);
 const currentInst = ref<{ id: string } | null>(null);
 
 const chatOpen = ref(true);
@@ -332,6 +334,9 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
       diag = await api.analyzeCrash(inst.id, logs[0].filename).catch(() => null);
     }
     const content = await api.listContent(inst.id, "mod");
+    const requiredKeys = new Set(
+      (pack.value?.mods || []).filter((m) => m.required).map((m) => `${m.platform}:${m.id}`),
+    );
     const installed = content.items
       .filter((i) => i.exists)
       .map((i) => i.record)
@@ -340,11 +345,15 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         id: r.project_id || r.slug || r.filename,
         name: r.cn_name || r.name || r.filename,
         filename: r.filename,
+        required: requiredKeys.has(`${String(r.source || "").toLowerCase()}:${r.project_id || ""}`),
       }));
-    // 早期崩溃（ModLauncher 阶段）没有 crash-report，本地诊断也拿不到东西，
-    // 这时把启动器捕获的 stdout/stderr 摘要带上去，否则 AI 只能瞎猜 mod 冲突。
+    // 早期崩溃往往没有 crash-report；启动器捕获的 stdout/stderr 里才有真实堆栈。
     let diagTail = "";
-    if (!diag) {
+    try {
+      const launchLog = await invoke<string>("read_launch_log", { instanceId: inst.id });
+      if (launchLog.trim()) diagTail = launchLog.slice(-12000);
+    } catch {}
+    if (!diagTail) {
       try {
         const dr = await api.collectDiagnostics(inst.id);
         diagTail = (dr.markdown || "").slice(-6000);
@@ -358,26 +367,46 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         title: diag?.title || "启动崩溃",
         causes: (diag?.causes || []).map((c: any) => c.title),
         affected_mods: diag?.affected_mods || [],
-        log_tail: diag
-          ? JSON.stringify(diag).slice(0, 12000) || diagTail
-          : diagTail,
+        log_tail: [
+          diag ? JSON.stringify(diag).slice(0, 6000) : "",
+          diagTail,
+        ].filter(Boolean).join("\n").slice(0, 12000),
       },
       installed: installed.map(({ filename, ...rest }) => rest),
     });
-    fixLog.value.push(`分析：${fix.explanation || "无说明"}`);
-    for (const r of fix.remove) {
+    const strategy = fix.strategy || "none";
+    fixLog.value.push(`分析（${strategy}）：${fix.explanation || "无说明"}`);
+
+    // 缺前置 / 原因不明：绝不删模组，避免把整合包删空
+    if (strategy === "add_dependencies" || strategy === "none") {
+      if (fix.add?.length) fixLog.value.push(`需要补充前置：${fix.add.join("、")}（请手动安装）`);
+      else fixLog.value.push("未执行任何删除，请查看右侧对话或日志");
+      return false;
+    }
+
+    const remaining = Math.max(0, 3 - removedTotal.value);
+    if (remaining === 0) {
+      fixLog.value.push("已累计删除 3 个模组仍未解决，停止自动删除，请手动排查");
+      return false;
+    }
+    const perRound = strategy === "remove_conflict" ? 1 : 5;
+    let removed = 0;
+    for (const r of fix.remove.slice(0, Math.min(perRound, remaining))) {
+      if (r.required) {
+        fixLog.value.push(`跳过必含模组：${r.name}`);
+        continue;
+      }
       const hit = installed.find((i) => i.platform === r.platform && i.id === r.id);
       if (hit) {
         await api.uninstallContent(inst.id, "mod", hit.filename);
+        removed += 1;
         fixLog.value.push(`移除：${hit.name}`);
       }
     }
+    removedTotal.value += removed;
     if (fix.add?.length) fixLog.value.push(`建议补充：${fix.add.join("、")}（需手动安装）`);
-    if (!fix.remove.length) {
-      fixLog.value.push("没有可以安全移除的模组，停止自动修复");
-      return false;
-    }
-    return true;
+    if (!removed) fixLog.value.push("没有可安全移除的模组，停止自动修复");
+    return removed > 0;
   } catch (e) {
     fixLog.value.push(`修复失败：${String(e).slice(0, 140)}`);
     return false;
@@ -388,9 +417,10 @@ async function verifyAndFix(inst: { id: string }) {
   verifying.value = true;
   currentInst.value = inst;
   fixLog.value = [];
+  removedTotal.value = 0;
   void saveHistory();
   try {
-    const MAX_ROUNDS = 5;
+    const MAX_ROUNDS = 3;
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       phase.value = `第 ${round} 次启动检查`;
       fixLog.value.push(`▶ 第 ${round} 次启动，等待最多 90 秒…`);
