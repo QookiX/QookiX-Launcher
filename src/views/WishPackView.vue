@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted } from "vue";
-import { useRouter } from "vue-router";
+import { useRouter, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -106,7 +106,12 @@ onMounted(async () => {
   } catch {
     // 离线时用兜底列表
   }
-  void loadHistory();
+  await loadHistory();
+  const hid = String(route.query.history || "");
+  if (hid) {
+    const hit = historyItems.value.find((h) => h.id === hid);
+    if (hit) restoreHistory(hit);
+  }
 });
 
 const prompt = ref("");
@@ -118,6 +123,7 @@ const chosen = ref<Set<string>>(new Set());
 const installing = ref(false);
 const cancelled = ref(false);
 const router = useRouter();
+const route = useRoute();
 const progress = ref({ done: 0, total: 0, text: "" });
 const failed = ref<string[]>([]);
 const errorMsg = ref("");

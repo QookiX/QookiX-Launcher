@@ -18,7 +18,7 @@ import { usePinsStore, type PinTarget } from "../stores/pins";
 import { useMessage, NButton, NModal, NPopover } from "naive-ui";
 import { useI18n } from "vue-i18n";
 import { api } from "../api";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type { Event } from "@tauri-apps/api/event";
 import { useTauriListenerScope } from "../composables/tauriListeners";
@@ -82,6 +82,28 @@ async function handleConfirm() {
 }
 
 const instanceId = route.params.id as string;
+
+// 这个实例如果是从许愿整合包生成的，直接给出回到 AI 工作区的入口
+interface WishEntry {
+  id: string;
+  name: string;
+  updated_at: number;
+  messages?: { role: string; content: string }[];
+  pack: { mods?: unknown[] };
+}
+const wishEntry = ref<WishEntry | null>(null);
+async function loadWishEntry() {
+  try {
+    const list = await invoke<WishEntry[]>("wish_history_list");
+    wishEntry.value = list.find((h) => (h as any).instance_id === instanceId) || null;
+  } catch {
+    wishEntry.value = null;
+  }
+}
+function continueWishEdit() {
+  if (!wishEntry.value) return;
+  router.push({ path: "/toolbox/wish", query: { history: wishEntry.value.id } });
+}
 const _defaultTab = instances.get(instanceId)?.loader === "vanilla" ? "saves" : "mods";
 const tab = ref<string>(
   (Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab) ?? _defaultTab
@@ -395,6 +417,7 @@ const dragScope = useTauriListenerScope();
 onMounted(() => {
   document.addEventListener("mousedown", onDocMouseDown);
   loadFolders();
+  void loadWishEntry();
   instanceDetailActive.value = true;
   void dragScope.observe<Event<DragDropEvent>>((handle) => getCurrentWebview().onDragDropEvent(handle), (event) => {
       const p = event.payload;
@@ -556,6 +579,17 @@ watch(
       </NButton>
     </div>
 
+    <div v-if="wishEntry" class="wish-link glass">
+      <div class="wish-link-info">
+        <strong>AI 生成的整合包</strong>
+        <span>
+          {{ wishEntry.name }} · {{ (wishEntry.pack?.mods || []).length }} 个模组 ·
+          {{ wishEntry.messages?.length || 0 }} 条对话
+        </span>
+      </div>
+      <NButton type="primary" @click="continueWishEdit">继续用 AI 修改</NButton>
+    </div>
+
     <div class="detail-tabs-row">
     <div ref="tabsBox" v-segmented="{ label: t('page.instanceDetail'), panel: 'instance-tab-panel', animatePanel: false }" class="tabs qx-seg">
       <div class="qx-seg__indicator" :style="tabIndicatorStyle"></div>
@@ -706,6 +740,24 @@ watch(
 </template>
 
 <style scoped>
+.wish-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: var(--r-lg);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.wish-link-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.wish-link-info span {
+  opacity: 0.7;
+}
 .detail-page {
   min-height: 100%;
 }
