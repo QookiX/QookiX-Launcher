@@ -55,6 +55,8 @@ pub struct WishPack {
     #[serde(default)]
     pub keywords: Vec<String>,
     #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
     pub estimated: serde_json::Value,
 }
 

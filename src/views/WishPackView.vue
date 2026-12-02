@@ -24,6 +24,7 @@ interface WishPack {
   mods: WishMod[];
   warnings?: string[];
   keywords?: string[];
+  steps?: string[];
   estimated?: { mod_count?: number; ram_gb?: number; download_mb?: number };
 }
 
@@ -125,7 +126,7 @@ function toggle(m: WishMod) {
   chosen.value = next;
 }
 
-async function generate() {
+async function generate(keepChat = false) {
   if (!prompt.value.trim()) return;
   loading.value = true;
   errorMsg.value = "";
@@ -133,7 +134,7 @@ async function generate() {
   fixLog.value = [];
   refineReply.value = "";
   refineInput.value = "";
-  chatMessages.value = [];
+  if (!keepChat) chatMessages.value = [];
   try {
     const p = await invoke<WishPack>("wish_generate", {
       prompt: prompt.value,
@@ -185,19 +186,35 @@ async function refine() {
 
 async function chatSend() {
   const question = chatInput.value.trim();
-  if (!pack.value || !question || chatBusy.value) return;
-  const history = chatMessages.value.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: m.content }));
+  if (!question || chatBusy.value) return;
   chatMessages.value.push({ role: "user", content: question });
   chatInput.value = "";
   chatBusy.value = true;
   try {
-    const answer = await invoke<string>("wish_chat", {
-      question,
-      pack: pack.value,
-      crashSummary: fixLog.value.join("\n"),
-      history,
-    });
-    chatMessages.value.push({ role: "assistant", content: answer });
+    if (!pack.value) {
+      // 还没有清单：右侧输入直接触发生成，执行轨迹回显在对话里
+      prompt.value = question;
+      await generate(true);
+      const p = pack.value;
+      if (p) {
+        const trace = (p.steps || []).map((s, i) => `${i + 1}. ${s}`).join("\n");
+        chatMessages.value.push({
+          role: "assistant",
+          content: `已生成清单，左侧同步显示。\n\n执行轨迹：\n${trace}\n\n共 ${p.mods.length} 个模组。`,
+        });
+      } else {
+        chatMessages.value.push({ role: "assistant", content: `生成失败：${errorMsg.value || "未知错误"}` });
+      }
+    } else {
+      const history = chatMessages.value.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: m.content }));
+      const answer = await invoke<string>("wish_chat", {
+        question,
+        pack: pack.value,
+        crashSummary: fixLog.value.join("\n"),
+        history,
+      });
+      chatMessages.value.push({ role: "assistant", content: answer });
+    }
   } catch (e) {
     chatMessages.value.push({ role: "assistant", content: `出错：${String(e).slice(0, 140)}` });
   } finally {
@@ -521,7 +538,7 @@ function openInstance() {
                 <option value="quilt">Quilt</option>
               </select>
             </label>
-            <button class="qx-btn qx-btn--primary" :disabled="loading || !prompt.trim()" @click="generate">
+            <button class="qx-btn qx-btn--primary" :disabled="loading || !prompt.trim()" @click="generate()">
               {{ loading ? "生成中…" : "生成清单" }}
             </button>
           </div>
@@ -602,15 +619,17 @@ function openInstance() {
         </section>
       </div>
 
-      <aside v-if="pack && chatOpen" class="wish-chat glass">
+      <aside v-if="chatOpen" class="wish-chat glass">
         <div class="chat-head">
           <strong>整合包助手</strong>
           <button class="qx-btn" title="收起对话栏" @click="chatOpen = false">›</button>
         </div>
-        <p class="chat-hint">已带入当前清单{{ fixLog.length ? "与启动记录" : "" }}，只回答不改动。</p>
+        <p class="chat-hint">
+          {{ pack ? `已带入当前清单${fixLog.length ? "与启动记录" : ""}，只回答不改动` : "直接描述你想要的整合包，我会检索并在这里回显执行轨迹" }}
+        </p>
         <div class="chat-messages">
           <div v-if="!chatMessages.length" class="chat-empty">
-            可以问：这个包会爆内存吗？为什么要装这个 mod？启动报错是什么意思？
+            {{ pack ? "可以问：这个包会爆内存吗？为什么要装这个 mod？启动报错是什么意思？" : "例如：想单人玩个轻松的科技生存，一定要有机械动力（Create），再配点仓储和自动化；不要魔法和光影；16G 旧笔记本，控制在 25 个模组以内。" }}
           </div>
           <div
             v-for="(m, i) in chatMessages"
@@ -624,7 +643,7 @@ function openInstance() {
           <input
             v-model="chatInput"
             type="text"
-            placeholder="问点什么…"
+            :placeholder="pack ? '问点什么…' : '描述你想要的整合包…'"
             :disabled="chatBusy"
             @keydown.enter="chatSend"
           />
@@ -634,7 +653,7 @@ function openInstance() {
         </div>
       </aside>
 
-      <button v-if="pack && !chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
+      <button v-if="!chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
     </div>
 
     <div v-if="historyOpen" class="history-mask" @click.self="historyOpen = false">
