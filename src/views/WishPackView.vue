@@ -154,6 +154,15 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         name: r.cn_name || r.name || r.filename,
         filename: r.filename,
       }));
+    // 早期崩溃（ModLauncher 阶段）没有 crash-report，本地诊断也拿不到东西，
+    // 这时把启动器捕获的 stdout/stderr 摘要带上去，否则 AI 只能瞎猜 mod 冲突。
+    let diagTail = "";
+    if (!diag) {
+      try {
+        const dr = await api.collectDiagnostics(inst.id);
+        diagTail = (dr.markdown || "").slice(-6000);
+      } catch {}
+    }
     const fix = await invoke<WishFixResult>("wish_fix", {
       prompt: prompt.value,
       mc: pack.value?.mc || mc.value,
@@ -163,8 +172,8 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
         causes: (diag?.causes || []).map((c: any) => c.title),
         affected_mods: diag?.affected_mods || [],
         log_tail: diag
-          ? [diag.reason, diag.excerpt, ...(diag.stacktrace || [])].join("\n").slice(0, 6000)
-          : "",
+          ? [diag.reason, diag.excerpt, ...(diag.stacktrace || [])].join("\n").slice(0, 6000) || diagTail
+          : diagTail,
       },
       installed: installed.map(({ filename, ...rest }) => rest),
     });
