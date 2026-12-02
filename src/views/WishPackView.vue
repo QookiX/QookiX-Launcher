@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -53,11 +53,49 @@ interface WishHistoryItem {
   instance_id: string | null;
 }
 
+const SESSION_KEY = "qookix-wish-session-v1";
+
+function saveSession() {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      prompt: prompt.value, mc: mc.value, loader: loader.value,
+      pack: pack.value, chosen: [...chosen.value],
+      chatMessages: chatMessages.value, fixLog: fixLog.value,
+      historyId: currentHistoryId.value, createdAt: currentCreatedAt.value,
+      instance: currentInst.value, phase: phase.value, refineReply: refineReply.value,
+      autoFix: autoFix.value, chatOpen: chatOpen.value,
+    }));
+  } catch {}
+}
+
+function restoreSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (typeof s.prompt === "string") prompt.value = s.prompt;
+    if (typeof s.mc === "string") mc.value = s.mc;
+    if (typeof s.loader === "string") loader.value = s.loader;
+    if (s.pack) pack.value = s.pack;
+    if (Array.isArray(s.chosen)) chosen.value = new Set(s.chosen);
+    if (Array.isArray(s.chatMessages)) chatMessages.value = s.chatMessages;
+    if (Array.isArray(s.fixLog)) fixLog.value = s.fixLog;
+    currentHistoryId.value = s.historyId || "";
+    currentCreatedAt.value = s.createdAt || 0;
+    currentInst.value = s.instance || null;
+    phase.value = s.phase || "";
+    refineReply.value = s.refineReply || "";
+    if (typeof s.autoFix === "boolean") autoFix.value = s.autoFix;
+    if (typeof s.chatOpen === "boolean") chatOpen.value = s.chatOpen;
+  } catch {}
+}
+
 // 网络拉取失败时的兜底；正常情况下用 version manifest 里的全部正式版。
 const MC_VERSIONS = ["1.21.4", "1.21.1", "1.20.6", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
 const versions = ref<string[]>(MC_VERSIONS);
 
 onMounted(async () => {
+  restoreSession();
   try {
     const manifest = await api.getVersionManifest();
     const list = manifest.versions
@@ -106,6 +144,13 @@ const currentHistoryId = ref("");
 const currentCreatedAt = ref(0);
 
 let unlisteners: Array<() => void> = [];
+
+watch(
+  [prompt, mc, loader, pack, chosen, chatMessages, fixLog, currentHistoryId,
+   currentCreatedAt, currentInst, phase, refineReply, autoFix, chatOpen],
+  () => saveSession(),
+  { deep: true },
+);
 
 onUnmounted(() => {
   unlisteners.forEach((fn) => fn());
@@ -459,6 +504,7 @@ async function install() {
   try {
     const name = (pack.value.name || "许愿整合包").slice(0, 40);
     inst = await api.createInstance(name, targetMc, targetLoader, null);
+    currentInst.value = { id: inst.id };
     progress.value = { done: 0, total: list.length, text: "安装游戏本体…" };
     try {
       await api.installGame(inst.id);
@@ -521,6 +567,16 @@ async function install() {
         router.push({ name: "instance", params: { id: String(inst.id) } });
       }
     }
+  }
+}
+
+function cancelInstallFlow() {
+  if (!installing.value) return;
+  cancelled.value = true;
+  progress.value.text = "正在取消…";
+  // 卡在 installGame 下载时只设标志没用，必须通知后端取消当前实例的安装任务
+  if (currentInst.value?.id) {
+    api.cancelInstall(currentInst.value.id).catch(() => {});
   }
 }
 
@@ -608,7 +664,7 @@ function openInstance() {
             >
               {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
             </button>
-            <button v-if="installing" class="qx-btn" @click="cancelled = true">取消安装</button>
+            <button v-if="installing" class="qx-btn" @click="cancelInstallFlow">取消安装</button>
             <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
           </div>
 
@@ -649,6 +705,7 @@ function openInstance() {
         </section>
       </div>
 
+      <Transition name="chat">
       <aside v-if="chatOpen" class="wish-chat glass">
         <div class="chat-head">
           <strong>整合包助手</strong>
@@ -682,8 +739,11 @@ function openInstance() {
           </button>
         </div>
       </aside>
+      </Transition>
 
-      <button v-if="!chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
+      <Transition name="chat-reopen">
+        <button v-if="!chatOpen" class="chat-reopen" @click="chatOpen = true">AI 助手 ‹</button>
+      </Transition>
     </div>
 
     <div v-if="historyOpen" class="history-mask" @click.self="historyOpen = false">
@@ -745,8 +805,13 @@ function openInstance() {
 }
 .wish-form,
 .wish-result {
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   padding: 14px 16px;
+  transition: box-shadow var(--dur-md) var(--ease-out);
+}
+.wish-form:hover,
+.wish-result:hover {
+  box-shadow: var(--card-shadow-hover);
 }
 .wish-form textarea {
   width: 100%;
@@ -904,12 +969,30 @@ function openInstance() {
 }
 
 /* 右侧对话栏 */
+.chat-enter-active,
+.chat-leave-active {
+  transition: opacity var(--dur-md) var(--ease-out), transform var(--dur-md) var(--ease-out);
+}
+.chat-enter-from,
+.chat-leave-to {
+  opacity: 0;
+  transform: translateX(14px);
+}
+.chat-reopen-enter-active,
+.chat-reopen-leave-active {
+  transition: opacity var(--dur-md) var(--ease-out), transform var(--dur-md) var(--ease-out);
+}
+.chat-reopen-enter-from,
+.chat-reopen-leave-to {
+  opacity: 0;
+  transform: translateX(10px);
+}
 .wish-chat {
   position: sticky;
   top: 8px;
   height: calc(100vh - 150px);
   min-height: 360px;
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -954,11 +1037,12 @@ function openInstance() {
 }
 .chat-msg.user {
   align-self: flex-end;
-  background: rgba(224, 140, 52, 0.2);
+  background: var(--accent-20);
 }
 .chat-msg.assistant {
   align-self: flex-start;
-  background: rgba(128, 128, 128, 0.14);
+  background: var(--w-10);
+  transition: background var(--dur-md) var(--ease-out);
 }
 .chat-msg.typing {
   opacity: 0.6;
