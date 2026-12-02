@@ -324,3 +324,75 @@ pub async fn wish_chat(
         .map(|r| r.answer)
         .map_err(|e| format!("解析对话结果失败: {e}"))
 }
+
+#[derive(Serialize)]
+struct WishClarifyReq<'a> {
+    prompt: &'a str,
+    mc: &'a str,
+    loader: &'a str,
+    notes: Vec<String>,
+    asked: i32,
+    max: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishClarifyResp {
+    #[serde(default)]
+    pub need_ask: bool,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub allow_free: bool,
+}
+
+/// 生成前的需求澄清问题。只返回问题，不生成清单、不消耗生成额度。
+#[tauri::command]
+pub async fn wish_clarify(
+    state: State<'_, AppState>,
+    prompt: String,
+    mc: String,
+    loader: String,
+    notes: Vec<String>,
+    asked: i32,
+    max_questions: i32,
+) -> Result<WishClarifyResp, String> {
+    let token = api::current_access_token(&state)
+        .await
+        .map_err(|e| if e.code == "not_logged_in" || e.status == 401 {
+            "需求澄清需要先登录 QookiX 账号".to_string()
+        } else {
+            e.message
+        })?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|e| format!("初始化请求失败: {e}"))?;
+    let resp = client
+        .post(format!("{WISH_BASE}/pack/wish/clarify"))
+        .bearer_auth(token)
+        .json(&WishClarifyReq {
+            prompt: &prompt,
+            mc: &mc,
+            loader: &loader,
+            notes,
+            asked,
+            max: max_questions,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("连接澄清服务失败: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 401 {
+            return Err("登录已失效，请重新登录 QookiX 账号".into());
+        }
+        return Err(format!("澄清服务返回 {}: {}", status.as_u16(),
+            body.chars().take(160).collect::<String>()));
+    }
+    resp.json::<WishClarifyResp>()
+        .await
+        .map_err(|e| format!("解析澄清结果失败: {e}"))
+}

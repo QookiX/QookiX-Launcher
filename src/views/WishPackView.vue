@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { NButton, NCheckbox, NInput, NModal, NSelect } from "naive-ui";
+import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect } from "naive-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -41,6 +41,12 @@ interface ChatMsg {
   content: string;
 }
 
+interface ClarifyAsk {
+  question: string;
+  options: string[];
+  allow_free: boolean;
+}
+
 interface WishHistoryItem {
   id: string;
   created_at: number;
@@ -66,6 +72,9 @@ function saveSession() {
       instance: currentInst.value, phase: phase.value, refineReply: refineReply.value,
       autoFix: autoFix.value, chatOpen: chatOpen.value,
       chatBusy: chatBusy.value, pendingQuestion: pendingQuestion.value,
+      clarifyEnabled: clarifyEnabled.value, maxClarify: maxClarify.value,
+      askedClarify: askedClarify.value, clarifyNotes: clarifyNotes.value,
+      pendingAsk: pendingAsk.value,
     }));
   } catch {}
 }
@@ -91,6 +100,11 @@ function restoreSession() {
     if (typeof s.chatOpen === "boolean") chatOpen.value = s.chatOpen;
     if (typeof s.chatBusy === "boolean") chatBusy.value = s.chatBusy;
     pendingQuestion.value = s.pendingQuestion || "";
+    if (typeof s.clarifyEnabled === "boolean") clarifyEnabled.value = s.clarifyEnabled;
+    if (typeof s.maxClarify === "number") maxClarify.value = Math.min(5, Math.max(1, s.maxClarify));
+    askedClarify.value = s.askedClarify || 0;
+    clarifyNotes.value = Array.isArray(s.clarifyNotes) ? s.clarifyNotes : [];
+    pendingAsk.value = s.pendingAsk || null;
   } catch {}
 }
 
@@ -162,6 +176,12 @@ const chatInput = ref("");
 const chatBusy = ref(false);
 const pendingQuestion = ref("");
 
+const clarifyEnabled = ref(true);
+const maxClarify = ref(2);
+const askedClarify = ref(0);
+const clarifyNotes = ref<string[]>([]);
+const pendingAsk = ref<ClarifyAsk | null>(null);
+
 const historyOpen = ref(false);
 const clearHistoryArmed = ref(false);
 const historyItems = ref<WishHistoryItem[]>([]);
@@ -172,7 +192,8 @@ let unlisteners: Array<() => void> = [];
 
 watch(
   [prompt, mc, loader, pack, chosen, chatMessages, fixLog, currentHistoryId,
-   currentCreatedAt, currentInst, phase, refineReply, autoFix, chatOpen],
+   currentCreatedAt, currentInst, phase, refineReply, autoFix, chatOpen,
+   clarifyEnabled, maxClarify, askedClarify, clarifyNotes, pendingAsk],
   () => saveSession(),
   { deep: true },
 );
@@ -215,6 +236,9 @@ async function generate(keepChat = false) {
     });
     pack.value = p;
     chosen.value = new Set(p.mods.map(modKey));
+    clarifyNotes.value = [];
+    askedClarify.value = 0;
+    pendingAsk.value = null;
     currentHistoryId.value = "";
     currentCreatedAt.value = 0;
     void saveHistory();
@@ -257,6 +281,70 @@ async function refine() {
   }
 }
 
+async function generateWithTrace(finalPrompt: string) {
+  prompt.value = finalPrompt;
+  await generate(true);
+  const p = pack.value;
+  if (p) {
+    const trace = (p.steps || []).map((s, i) => `${i + 1}. ${s}`).join("\n");
+    chatMessages.value.push({
+      role: "assistant",
+      content: `已生成清单，左侧同步显示。\n\n执行轨迹：\n${trace}\n\n共 ${p.mods.length} 个模组。`,
+    });
+  } else {
+    chatMessages.value.push({ role: "assistant", content: `生成失败：${errorMsg.value || "未知错误"}` });
+  }
+}
+
+async function runClarifyOrGenerate() {
+  if (clarifyEnabled.value && askedClarify.value < maxClarify.value) {
+    const ask = await invoke<{ need_ask: boolean; question: string; options: string[]; allow_free: boolean }>(
+      "wish_clarify",
+      {
+        prompt: prompt.value,
+        mc: mc.value,
+        loader: loader.value,
+        notes: clarifyNotes.value,
+        asked: askedClarify.value,
+        maxQuestions: maxClarify.value,
+      },
+    );
+    if (ask.need_ask && ask.question && askedClarify.value < maxClarify.value) {
+      askedClarify.value += 1;
+      pendingAsk.value = {
+        question: ask.question,
+        options: ask.options?.length ? ask.options : ["轻量稳定", "内容丰富", "折中"],
+        allow_free: ask.allow_free !== false,
+      };
+      chatMessages.value.push({ role: "assistant", content: `想先确认一下：${ask.question}` });
+      saveSession();
+      return;
+    }
+  }
+  const notes = clarifyNotes.value.filter((x) => x.trim()).join("；");
+  await generateWithTrace(notes ? `${prompt.value}\n补充：${notes}` : prompt.value);
+}
+
+async function answerClarify(answer: string, alreadyPushed = false) {
+  const text = answer.trim();
+  if (!text) return;
+  if (!alreadyPushed) chatMessages.value.push({ role: "user", content: text });
+  clarifyNotes.value.push(text);
+  pendingAsk.value = null;
+  chatBusy.value = true;
+  pendingQuestion.value = text;
+  saveSession();
+  try {
+    await runClarifyOrGenerate();
+  } catch (e) {
+    chatMessages.value.push({ role: "assistant", content: `澄清失败：${String(e).slice(0, 140)}` });
+  } finally {
+    chatBusy.value = false;
+    pendingQuestion.value = "";
+    saveSession();
+  }
+}
+
 async function chatSend(override?: string) {
   const question = (override ?? chatInput.value).trim();
   if (!question || chatBusy.value) return;
@@ -269,20 +357,15 @@ async function chatSend(override?: string) {
   pendingQuestion.value = question;
   saveSession();
   try {
+    if (pendingAsk.value) {
+      await answerClarify(question, true);
+      return;
+    }
     if (!pack.value) {
-      // 还没有清单：右侧输入直接触发生成，执行轨迹回显在对话里
       prompt.value = question;
-      await generate(true);
-      const p = pack.value;
-      if (p) {
-        const trace = (p.steps || []).map((s, i) => `${i + 1}. ${s}`).join("\n");
-        chatMessages.value.push({
-          role: "assistant",
-          content: `已生成清单，左侧同步显示。\n\n执行轨迹：\n${trace}\n\n共 ${p.mods.length} 个模组。`,
-        });
-      } else {
-        chatMessages.value.push({ role: "assistant", content: `生成失败：${errorMsg.value || "未知错误"}` });
-      }
+      clarifyNotes.value = [];
+      askedClarify.value = 0;
+      await runClarifyOrGenerate();
     } else {
       const history = chatMessages.value.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: m.content }));
       const answer = await invoke<string>("wish_chat", {
@@ -369,6 +452,9 @@ async function clearChat() {
   chatMessages.value = [];
   chatInput.value = "";
   pendingQuestion.value = "";
+  pendingAsk.value = null;
+  clarifyNotes.value = [];
+  askedClarify.value = 0;
   saveSession();
   if (currentHistoryId.value) await saveHistory();
 }
@@ -399,6 +485,9 @@ function resetWorkspace() {
   chatInput.value = "";
   chatBusy.value = false;
   pendingQuestion.value = "";
+  pendingAsk.value = null;
+  clarifyNotes.value = [];
+  askedClarify.value = 0;
   fixLog.value = [];
   refineInput.value = "";
   refineReply.value = "";
@@ -803,6 +892,19 @@ function openInstance() {
         <p class="chat-hint">
           {{ pack ? `已带入当前清单${fixLog.length ? "与启动记录" : ""}，只回答不改动` : "直接描述你想要的整合包，我会检索并在这里回显执行轨迹" }}
         </p>
+        <div class="chat-settings">
+          <NCheckbox v-model:checked="clarifyEnabled" :disabled="!!pack || chatBusy">生成前先确认需求</NCheckbox>
+          <span class="chat-settings-label">最多</span>
+          <NInputNumber
+            v-model:value="maxClarify"
+            :min="1"
+            :max="5"
+            :disabled="!!pack || chatBusy || !clarifyEnabled"
+            size="small"
+            style="width: 62px"
+          />
+          <span class="chat-settings-label">次</span>
+        </div>
         <div class="chat-messages">
           <div v-if="!chatMessages.length" class="chat-empty">
             {{ pack ? "可以问：这个包会爆内存吗？为什么要装这个 mod？启动报错是什么意思？" : "例如：想单人玩个轻松的科技生存，一定要有机械动力（Create），再配点仓储和自动化；不要魔法和光影；16G 旧笔记本，控制在 25 个模组以内。" }}
@@ -814,11 +916,25 @@ function openInstance() {
             :class="m.role"
           >{{ m.content }}</div>
           <div v-if="chatBusy" class="chat-msg assistant typing">思考中…</div>
+          <div v-if="pendingAsk" class="ask-card">
+            <strong>{{ pendingAsk.question }}</strong>
+            <div class="ask-options">
+              <NButton
+                v-for="(opt, i) in pendingAsk.options"
+                :key="i"
+                size="small"
+                :disabled="chatBusy"
+                @click="answerClarify(opt)"
+              >{{ opt }}</NButton>
+              <NButton size="small" :disabled="chatBusy" @click="answerClarify('按默认继续')">按默认继续</NButton>
+            </div>
+            <span v-if="pendingAsk.allow_free" class="ask-hint">也可以直接在下面打字回复</span>
+          </div>
         </div>
         <div class="chat-input">
           <NInput
             v-model:value="chatInput"
-            :placeholder="pack ? '问点什么…' : '描述你想要的整合包…'"
+            :placeholder="pendingAsk ? '直接回复问题…' : (pack ? '问点什么…' : '描述你想要的整合包…')"
             :disabled="chatBusy"
             @keydown.enter="chatSend()"
           />
@@ -1110,6 +1226,34 @@ function openInstance() {
 .chat-hint {
   margin: 0;
   font-size: 11px;
+  opacity: 0.65;
+}
+.chat-settings {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.chat-settings-label {
+  opacity: 0.7;
+}
+.ask-card {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--r-md);
+  padding: 10px;
+  background: var(--accent-08);
+  font-size: 12px;
+}
+.ask-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ask-hint {
   opacity: 0.65;
 }
 .chat-messages {
