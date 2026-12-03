@@ -2,6 +2,7 @@ import { ref } from "vue";
 import { driver, type Driver, type DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
 import router from "../router";
+import i18n from "../i18n";
 import { useSettingsStore } from "../stores/settings";
 
 // 模块级单例：任意位置 import 均共享同一份向导状态。
@@ -20,78 +21,71 @@ function buildSteps(): DriveStep[] {
     {
       element: "#app-sidebar",
       popover: {
-        title: "导航栏",
-        description: "左侧是主要功能导航。接下来会带你切换到每个页面，逐一介绍它们的作用。",
+        title: i18n.global.t("onboarding.sidebarTitle"),
+        description: i18n.global.t("onboarding.sidebarDesc"),
       },
     },
     {
       element: "#account-chip",
       popover: {
-        title: "账号管理",
-        description: "点击头像可以添加微软正版、离线或皮肤站账号，也可切换当前用于游戏的账号。",
+        title: i18n.global.t("onboarding.accountTitle"),
+        description: i18n.global.t("onboarding.accountDesc"),
       },
     },
     {
       element: "#app-content",
       data: { route: "/" },
       popover: {
-        title: "首页",
-        description:
-          "展示欢迎信息与你最近游玩的实例。有实例时这里会出现一键启动按钮，固定到首页的实例快捷入口也会显示在此，是启动游戏的常用起点。",
+        title: i18n.global.t("onboarding.homeTitle"),
+        description: i18n.global.t("onboarding.homeDesc"),
       },
     },
     {
       element: "#app-content",
       data: { route: "/instances" },
       popover: {
-        title: "游戏实例",
-        description:
-          "管理所有 Minecraft 实例。每个实例是独立的游戏安装，包含游戏版本、模组加载器、模组与设置。可按分组整理；点击标题栏的「新建实例」按钮即可创建。",
+        title: i18n.global.t("onboarding.instancesTitle"),
+        description: i18n.global.t("onboarding.instancesDesc"),
       },
     },
     {
       element: "#browse-search",
       data: { route: "/browse" },
       popover: {
-        title: "内容中心",
-        description:
-          "浏览 Modrinth 与 CurseForge 上的模组、整合包、资源包与光影。在搜索框输入名称即可查找，找到后可一键安装到当前实例。",
+        title: i18n.global.t("onboarding.browseTitle"),
+        description: i18n.global.t("onboarding.browseDesc"),
       },
     },
     {
       element: "#mp-tabs",
       data: { route: "/multiplayer" },
       popover: {
-        title: "多人游戏",
-        description:
-          "两种联机模式：本地服务器（自建并托管 Minecraft 服务端）与联机房间（局域网联机）。可管理服务器列表、一键启动与加入。",
+        title: i18n.global.t("onboarding.multiplayerTitle"),
+        description: i18n.global.t("onboarding.multiplayerDesc"),
       },
     },
     {
       element: "#skin-preview",
       data: { route: "/skins" },
       popover: {
-        title: "皮肤中心",
-        description:
-          "3D 实时预览你的 Minecraft 皮肤，支持行走、奔跑等动作展示。可从本地上传皮肤、管理皮肤库，并一键应用到当前账号。",
+        title: i18n.global.t("onboarding.skinsTitle"),
+        description: i18n.global.t("onboarding.skinsDesc"),
       },
     },
     {
       element: "#settings-nav",
       data: { route: "/settings" },
       popover: {
-        title: "设置",
-        description:
-          "左侧是配置分类：常规、外观、Java、下载、内容服务、存储、关于。可调整主题、内存、下载源、代理等所有启动器行为。",
+        title: i18n.global.t("onboarding.settingsTitle"),
+        description: i18n.global.t("onboarding.settingsDesc"),
       },
     },
     {
       element: "#app-content",
       data: { route: "/" },
       popover: {
-        title: "指引结束",
-        description:
-          "你已了解 QookiX 的主要功能。遇到问题随时在「设置 → 关于」点击「重播新手向导」重新查看。开始你的 Minecraft 之旅吧！",
+        title: i18n.global.t("onboarding.finishTitle"),
+        description: i18n.global.t("onboarding.finishDesc"),
       },
     },
   ];
@@ -114,14 +108,19 @@ function open() {
     import("../views/SkinView.vue"),
     import("../views/SettingsView.vue"),
   ]);
-  void Promise.all([new Promise((r) => setTimeout(r, 280)), preload]).then(() => {
+  void Promise.all([new Promise((r) => setTimeout(r, 280)), preload])
+    .catch(() => {
+      // 预加载任一 chunk 失败时不能让 pending 永久为 true，否则向导再也打不开。
+      close();
+    })
+    .then(() => {
     if (!pending) return;
     pending = false;
     driverObj = driver({
       showProgress: true,
-      nextBtnText: "下一步 →",
-      prevBtnText: "← 上一步",
-      doneBtnText: "完成",
+      nextBtnText: i18n.global.t("onboarding.nextBtnText"),
+      prevBtnText: i18n.global.t("onboarding.prevBtnText"),
+      doneBtnText: i18n.global.t("onboarding.doneBtnText"),
       skipMissingElement: true,
       waitForElement: 3000,
       steps,
@@ -138,7 +137,9 @@ function open() {
         const target = steps[nextIdx]?.data?.route as string | undefined;
         const needNav = !!target && router.currentRoute.value.path !== target;
         if (needNav) router.push(target);
-        const act = () => opts.driver.moveNext();
+        const act = () => {
+          if (driverObj) opts.driver.moveNext();
+        };
         needNav ? setTimeout(act, 260) : act();
       },
       onPrevClick: (_el, _step, opts) => {
@@ -146,7 +147,9 @@ function open() {
         const target = steps[prevIdx]?.data?.route as string | undefined;
         const needNav = !!target && router.currentRoute.value.path !== target;
         if (needNav) router.push(target);
-        const act = () => opts.driver.movePrevious();
+        const act = () => {
+          if (driverObj) opts.driver.movePrevious();
+        };
         needNav ? setTimeout(act, 260) : act();
       },
       onDestroyed: () => {

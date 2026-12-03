@@ -21,6 +21,8 @@ pub struct AppState {
     pub shimu: Mutex<ShimuAuth>,
     /// LittleSkin OAuth2（Yggdrasil Connect）进行中的流程：待校验 state + 临时 OAuth token
     pub ygg_oauth: Mutex<YggOauthPending>,
+    /// 皮肤站用户名密码登录的临时会话：令牌只留在后端，前端仅持一次性句柄
+    pub ygg_login: Mutex<crate::yggdrasil::YggLoginPending>,
     /// Cached Java detection results (unix seconds, list)
     pub java_cache: Mutex<Option<(u64, Vec<crate::models::JavaInfo>)>>,
     /// Currently running Terracotta (陶瓦联机) session, if any

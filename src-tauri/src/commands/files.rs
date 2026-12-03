@@ -47,6 +47,40 @@ pub fn read_instance_file(
     fsutil::read_text(&path, &rel)
 }
 
+/// 读取启动器捕获的游戏实时 stdout/stderr（logs/<id>-live.log），
+/// 没有则退回最新的 <id>-*.log。自动修复时用它给 AI 看真实崩溃栈。
+#[tauri::command]
+pub fn read_launch_log(state: State<AppState>, instance_id: String) -> Result<String, String> {
+    fsutil::validate_id(&instance_id, "实例")?;
+    let dir = state.logs_dir();
+    let mut path = dir.join(format!("{instance_id}-live.log"));
+    if !path.exists() {
+        let prefix = format!("{instance_id}-");
+        let mut candidates: Vec<_> = std::fs::read_dir(&dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name().to_string_lossy().starts_with(&prefix)
+                    && e.path().extension().and_then(|x| x.to_str()) == Some("log")
+            })
+            .collect();
+        candidates.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+        if let Some(last) = candidates.last() {
+            path = last.path();
+        }
+    }
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() > 12000 {
+        Ok(chars[chars.len() - 12000..].iter().collect())
+    } else {
+        Ok(text)
+    }
+}
+
 /// Write text content back to a file inside an instance folder.
 #[tauri::command]
 pub fn write_instance_file(

@@ -52,7 +52,7 @@ import { PLAY_TYPES } from "../utils/qookix";
 const { listen } = useTauriListenerScope();
 
 const router = useRouter();
-const { t } = useI18n();
+const { t, te } = useI18n();
 const accounts = useAccountsStore();
 const servers = useServersStore();
 const instances = useInstancesStore();
@@ -362,7 +362,16 @@ const dialog = ref<ServerDialog | null>(null);
 const saving = ref(false);
 
 // ---- 核心下载进度 ----
-const installing = ref<{ name: string; phase: string; done: number; total: number } | null>(null);
+const installing = ref<{ name: string; phase: string; phaseArg?: string | null; done: number; total: number } | null>(null);
+
+/** 后端 phase 是稳定 key（serverInstall.*），这里翻成用户可读文案；未知值回退原文 */
+function installPhaseText(phase: string, arg?: string | null): string {
+  const key = `multiplayer.installPhase.${phase.replace(/^serverInstall\./, "")}`;
+  if (phase.startsWith("serverInstall.") && te(key)) {
+    return arg ? t(key, { arg }) : t(key);
+  }
+  return phase;
+}
 
 const installPct = computed(() => {
   const ins = installing.value;
@@ -393,14 +402,15 @@ async function saveDialog() {
     dialog.value = null;
     saving.value = false;
 
-    installing.value = { name: s.name, phase: t("multiplayer.msg.preparingCore"), done: 0, total: 0 };
-    const un = await listen<{ serverId: string; phase: string; done: number; total: number }>(
+    installing.value = { name: s.name, phase: "serverInstall.preparing", done: 0, total: 0 };
+    const un = await listen<{ serverId: string; phase: string; phaseArg?: string | null; done: number; total: number }>(
       "server://install-progress",
       (ev) => {
         if (installing.value) {
           installing.value = {
             ...installing.value,
             phase: ev.payload.phase,
+            phaseArg: ev.payload.phaseArg,
             done: ev.payload.done ?? 0,
             total: ev.payload.total ?? 0,
           };
@@ -1378,7 +1388,7 @@ onUnmounted(() => {
       <div v-if="installing" class="install-body">
         <div class="install-spin"><IconServer /></div>
         <p class="install-name">{{ installing.name }}</p>
-        <p class="install-phase">{{ installing.phase }}</p>
+        <p class="install-phase">{{ installPhaseText(installing.phase, installing.phaseArg) }}</p>
         <div v-if="installHasBytes" class="install-progress">
           <n-progress
             type="line"

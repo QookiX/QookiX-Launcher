@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { api } from "../api";
+import { apiErrorCode } from "../utils/apiError";
 import { useAccountsStore } from "./accounts";
 import type { Instance, InstanceGroup } from "../types";
 
@@ -129,9 +130,9 @@ export const useInstancesStore = defineStore("instances", {
         const res = await api.launchInstance(id, world, server);
         return res;
       } catch (e) {
-        // 皮肤站令牌失效只能靠重新登录解决，顺手把账号抽屉拉起来，
-        // 免得用户看到「请重新登录该账号」却找不到入口
-        if (String(e).includes("请重新登录该账号")) {
+        // 皮肤站令牌失效只能靠重新登录解决，顺手把账号抽屉拉起来。
+        // 用后端稳定 code 判断，不再依赖脆弱的中文子串匹配。
+        if (apiErrorCode(e) === "ygg.sessionExpired") {
           useAccountsStore().showManager = true;
         }
         throw e;

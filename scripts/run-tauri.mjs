@@ -51,6 +51,11 @@ function shouldSign() {
 function signFiles(files) {
   if (!shouldSign()) {
     const pfx = process.env.QOOKIX_CERT_PFX
+    // 强制签名开启时缺证书必须失败，不能悄悄出未签名包（之前直接 return 让
+    // sign-windows.ps1 里的同名守卫永远不触发）
+    if (process.platform === 'win32' && process.env.QOOKIX_REQUIRE_SIGNING === '1') {
+      throw new Error('[run-tauri] signing is required but no valid certificate is configured (QOOKIX_CERT_PFX)')
+    }
     if (process.platform === 'win32' && pfx && !existsSync(pfx)) {
       console.warn(`[run-tauri] WARNING: certificate ${pfx} is missing - build artifacts will be UNSIGNED`)
     }

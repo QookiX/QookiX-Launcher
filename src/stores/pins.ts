@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { api } from "../api";
+import { enqueue } from "../utils/promiseQueue";
 
 export type PinType = "server" | "world" | "instance";
 
@@ -28,14 +29,6 @@ export interface PinItem {
 }
 
 const LEGACY_KEY = "qookix.pins";
-const pendingWrites = new WeakMap<object, Promise<void>>();
-
-function enqueue<T>(store: object, operation: () => Promise<T>): Promise<T> {
-  const previous = pendingWrites.get(store) ?? Promise.resolve();
-  const next = previous.then(operation);
-  pendingWrites.set(store, next.then(() => {}, () => {}));
-  return next;
-}
 
 /**
  * 读取旧版本 localStorage 中的固定项，并补齐 target 字段做迁移：

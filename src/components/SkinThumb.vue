@@ -13,8 +13,11 @@ function draw() {
   if (!canvas || !props.src) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
+  const src = props.src;
   const img = new Image();
   img.onload = () => {
+    // 快速切换 src 时旧图迟到加载会覆盖新皮肤，丢弃身份不匹配的回调
+    if (src !== props.src) return;
     if (!canvasRef.value) return;
     const c = canvasRef.value;
     const cx = c.getContext("2d");

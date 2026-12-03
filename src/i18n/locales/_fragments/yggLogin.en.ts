@@ -16,6 +16,7 @@ export default {
   openFailed: "Open failed: {error}",
   fillServerUrl: "Please enter the skin station URL",
   selectProfile: "Please select a profile",
+  sessionExpired: "Login session expired. Please sign in again.",
   // ---- LittleSkin OAuth2 (Yggdrasil Connect) ----
   oauthOr: "or",
   oauthLogin: "Log in with OAuth2",

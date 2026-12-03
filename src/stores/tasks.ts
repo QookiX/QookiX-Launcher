@@ -35,7 +35,6 @@ export interface TaskEntry {
   stepDone: number;
   stepTotal: number;
   current?: string;
-  lastCurrent?: string;
   activeFiles: ActiveFile[];
   speed: number; // bytes/sec (average over a rolling window)
   samples: { ts: number; bytes: number }[];
@@ -124,10 +123,10 @@ export const useTasksStore = defineStore("tasks", {
             t.finished = true;
             t.ok = p.ok !== false;
             t.speed = 0;
-            // flush the last tracked file
-            if (t.lastCurrent) {
-              t.files.push({ name: t.lastCurrent, ok: t.ok ?? true });
-              t.lastCurrent = undefined;
+            // 幂等补记最后一个文件：download progress 通常已 push 过 current，
+            // 但若最后一个文件完成后直接切到 install done，事件里就没有它。
+            if (t.current && t.files[t.files.length - 1]?.name !== t.current) {
+              t.files.push({ name: t.current, ok: t.ok ?? true });
             }
           }
         });

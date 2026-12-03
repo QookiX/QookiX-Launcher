@@ -1,6 +1,8 @@
 import home from "./_fragments/home.zh";
+import apiErr from "./_fragments/apiErr.zh";
 import browse from "./_fragments/browse.zh";
 import onboardingBar from "./_fragments/onboardingBar.zh";
+import onboarding from "./_fragments/onboarding.zh";
 import accountChip from "./_fragments/accountChip.zh";
 import fileManager from "./_fragments/fileManager.zh";
 import serverFileManager from "./_fragments/serverFileManager.zh";
@@ -53,7 +55,22 @@ export default {
   multiplayer,
   serverDetail,
   downloads,
+  accounts: {
+    loginSuccess: "{name} 登录成功",
+    loginTimeout: "等待超时，请重新尝试",
+  },
+  deepLink: {
+    missingAlias: "协议缺少实例别名：qookix://launch/<别名>",
+    instanceNotFound: "未找到别名为「{alias}」的实例",
+    launching: "正在启动「{name}」",
+    launchFailed: "启动失败：{error}",
+  },
   common: {
+    filterJava: "Java 可执行文件",
+    filterSchematics: "投影文件",
+    filterResourcePacks: "资源包",
+    gameInstallFailed: "游戏本体自动安装失败：{error}",
+    launchFailed: "启动失败：{message}",
     imagePreview: "图片预览",
     viewMode: "显示方式",
     skinModel: "皮肤模型",
@@ -170,6 +187,8 @@ export default {
     confirmImport: "导入",
   },
   onboardingBar,
+  onboarding,
+  apiErr,
   accountChip,
   fileManager,
   serverFileManager,

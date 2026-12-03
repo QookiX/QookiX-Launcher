@@ -101,6 +101,7 @@ test('updating uses the confirmed decision across a second check, progress, and 
     } },
     '@tauri-apps/plugin-process': { async relaunch() { didRelaunch = true } },
     './stores/tasks': { useTasksStore: () => mockedStore },
+    './i18n': { global: { t: (key, named) => (named ? `${key}:${JSON.stringify(named)}` : key) } },
     './utils/logger': { error() {} },
     '../CHANGELOG.md?releases': [],
     '../scripts/shared/release-version.mjs': {},

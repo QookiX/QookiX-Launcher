@@ -591,6 +591,11 @@ pub async fn terracotta_download(
         let mut last_pct = -1i64;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| format!("读取失败: {e}"))?;
+            // 累计字节上限 2 GiB：content-length 可能缺失或撒谎，别无限写盘
+            const MAX_INSTALL: u64 = 2 * 1024 * 1024 * 1024;
+            if written.saturating_add(chunk.len() as u64) > MAX_INSTALL {
+                return Err("安装包超过 2 GiB，已中止".into());
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|e| format!("写入失败: {e}"))?;

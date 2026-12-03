@@ -20,6 +20,7 @@ import {
 import { fmtSize } from "../utils/format";
 import { useInstancesStore } from "../stores/instances";
 import { createPreviewLifetime, type PreviewSession } from "../composables/previewLifetime";
+import { createLatestRequest } from "../composables/latestRequest";
 
 const { t, te } = useI18n();
 const message = useMessage();
@@ -293,7 +294,7 @@ function clearRecent() {
 async function pickFile() {
   const picked = await openDialog({
     multiple: false,
-    filters: [{ name: "Resource Packs", extensions: ["zip"] }],
+    filters: [{ name: t("common.filterResourcePacks"), extensions: ["zip"] }],
   });
   if (typeof picked !== "string" || !picked) return;
   await openPack(picked);
@@ -352,22 +353,28 @@ async function openInstancePicker() {
   if (instanceId.value) await loadInstancePacks();
 }
 
+const packsRequest = createLatestRequest();
 async function loadInstancePacks() {
   const id = instanceId.value;
   if (!id) {
+    packsRequest.invalidate();
     instancePacks.value = [];
     return;
   }
+  const isLatest = packsRequest.start();
   packsLoading.value = true;
   try {
-    instancePacks.value = await invoke<InstancePack[]>("resourcepack_list_instance_packs", {
+    const packs = await invoke<InstancePack[]>("resourcepack_list_instance_packs", {
       instanceId: id,
     });
+    if (!isLatest()) return;
+    instancePacks.value = packs;
   } catch (e) {
+    if (!isLatest()) return;
     instancePacks.value = [];
     message.error(String(e));
   } finally {
-    packsLoading.value = false;
+    if (isLatest()) packsLoading.value = false;
   }
 }
 

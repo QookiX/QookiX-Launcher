@@ -252,6 +252,8 @@ async function render() {
       r.z1,
       r.step
     );
+    // 期间发生了新一次渲染，本次结果作废，避免旧瓦片盖到新视野上
+    if (mine !== seq) return;
     // 每次返回都是对应范围的有效图，都存下来
     addTile(data);
     draw();

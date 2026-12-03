@@ -1,4 +1,12 @@
 export default {
+  group: {
+    game: "游戏本体",
+    mods: "模组",
+    worlds: "存档",
+    folders: "实例子目录",
+    others: "其它目录",
+    settings: "设置文件",
+  },
   badgeDisabled: "已禁用",
   badgeOnline: "在线",
   badgeUnregistered: "未登记",

@@ -209,7 +209,7 @@ async function pickAndOpen() {
   const path = await openDialog({
     multiple: false,
     filters: [
-      { name: "Schematics", extensions: ["litematic", "schem", "schematic"] },
+      { name: t("common.filterSchematics"), extensions: ["litematic", "schem", "schematic"] },
     ],
   });
   if (!path || typeof path !== "string") return;

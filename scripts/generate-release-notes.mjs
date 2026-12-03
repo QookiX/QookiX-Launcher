@@ -46,7 +46,7 @@ const macos = []
 const linux = []
 for (const f of files) {
   if (/_x64-setup\.exe$/.test(f)) windows.push(['安装包 (x64)', f])
-  else if (/_x64\.msi$/.test(f)) windows.push(['MSI 安装包 (x64)', f])
+  else if (/_x64(?:_[^/]*)?\.msi$/.test(f)) windows.push(['MSI 安装包 (x64)', f])
   else if (/_x64_portable\.zip$/.test(f)) windows.push(['免安装便携版 (x64)', f])
   else if (/\.app\.tar\.gz$/.test(f)) continue // updater bundle, not for manual download
   else if (/_aarch64\.dmg$/.test(f)) macos.push(['macOS 安装包 (Apple Silicon)', f])

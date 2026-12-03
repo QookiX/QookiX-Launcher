@@ -222,7 +222,8 @@ async function runDepCheck() {
     const report = await api.checkDependencies(props.instanceId);
     depReport.value = report;
     depResolved.value = {};
-    if (!report.missing.length && !report.duplicates.length) {
+    // versionMismatch 也算问题：文件齐了但版本不对，启动照样崩在 mixin
+    if (!report.missing.length && !report.duplicates.length && !report.versionMismatch.length) {
       message.success(t("instanceContent.depCheckPassed", { count: report.checkedMods }));
     } else {
       depShow.value = true;
@@ -582,7 +583,24 @@ defineExpose({
           </div>
         </div>
 
-        <div v-if="depReport && !depReport.missing.length && !depReport.duplicates.length" class="dep-ok">
+        <div v-if="depReport?.versionMismatch?.length" class="dep-section">
+          <h5>{{ t("instanceContent.versionMismatch") }}</h5>
+          <p class="dep-by">{{ t("instanceContent.versionMismatchHint") }}</p>
+          <div v-for="v in depReport.versionMismatch" :key="`${v.modId}|${v.requiredBy}`" class="dep-row">
+            <div class="dep-info">
+              <code class="dep-id">{{ v.modId }}</code>
+              <span class="dep-req">{{ v.requirement }}</span>
+              <div class="dep-by">
+                {{ t("instanceContent.versionMismatchRow", { modId: v.modId, have: v.have, requiredBy: v.requiredBy, requirement: v.requirement }) }}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="depReport && !depReport.missing.length && !depReport.duplicates.length && !depReport.versionMismatch?.length"
+          class="dep-ok"
+        >
           <IconCheck /> {{ t("instanceContent.depsAllGood") }}
         </div>
       </div>

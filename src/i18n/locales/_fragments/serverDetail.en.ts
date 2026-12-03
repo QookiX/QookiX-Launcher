@@ -5,6 +5,7 @@ export default {
   start: "Start",
   stop: "Stop",
   folder: "Folder",
+  memoryRangeInvalid: "Minimum memory cannot exceed maximum memory",
   tab: {
     logs: "Logs",
     settings: "Settings",

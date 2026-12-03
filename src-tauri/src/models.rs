@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -137,7 +138,8 @@ pub struct Settings {
     /// 敏感：下发给前端前必须过 `settings::frontend_view`。
     #[serde(default)]
     pub translate_api_key: Option<String>,
-    /// 自定义翻译使用的模型名（如 deepseek-chat）
+    /// 自定义翻译使用的模型名（如 deepseek-chat）。
+    /// 定制整合包的「本机生成」复用这套配置，不再单独存一份。
     pub translate_api_model: String,
     /// 新手向导是否已完成（首次启动为 false，完成后置 true）
     pub onboarding_completed: bool,
@@ -450,6 +452,21 @@ impl Account {
             Account::Yggdrasil { server, .. } => Some(server),
             _ => None,
         }
+    }
+    /// 下发 WebView 的统一账号投影：任何令牌字段都不离开后端。
+    pub fn public_value(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let Some(obj) = v.as_object_mut() {
+            for key in [
+                "msa_refresh_token",
+                "msa_access_token",
+                "access_token",
+                "client_token",
+            ] {
+                obj.remove(key);
+            }
+        }
+        v
     }
 }
 

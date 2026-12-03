@@ -67,7 +67,7 @@ export default {
     roomCodePlaceholder: "e.g. ABCD-EFGH-ABCD-EFGH",
     join: "Join",
     poweredByPrefix: "Powered by",
-    poweredBySuffix: "",
+    poweredBySuffix: "— LAN multiplayer",
     state: {
       waiting: "Waiting. Create or join a room.",
       hostScanning: "Scanning for LAN worlds…",
@@ -120,5 +120,16 @@ export default {
     enterRoomCode: "Please enter a room code",
     leftRoom: "Left room",
     unknownPlayer: "Unknown player",
+  },
+  installPhase: {
+    preparing: "Preparing core…",
+    fetchVersion: "Fetching version information…",
+    done: "Done",
+    downloadCore: "Downloading server core ({arg})…",
+    downloadVanilla: "Downloading vanilla server core…",
+    downloadInstaller: "Downloading installer…",
+    spigotFallback: "No prebuilt Spigot package; using the compatible Paper core…",
+    installFabric: "Installing Fabric core…",
+    installForge: "Installing Forge core (may take a few minutes)…",
   },
 };

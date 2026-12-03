@@ -2,6 +2,7 @@ import { CanvasTexture, NearestFilter, LinearMipmapLinearFilter, SRGBColorSpace 
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { log } from "../utils/logger";
+import i18n from "../i18n";
 
 export interface BlockState {
   name: string;
@@ -60,7 +61,7 @@ export async function loadSchematicResources(): Promise<SchematicResources> {
     fetch(`${resourceBase}/texture-layout.json`),
   ]);
   log("[schematic] fetch status:", { atlas: res.status, model: modelRes.status, layout: layoutRes.status });
-  if (!res.ok) throw new Error("纹理图集加载失败：请先安装 Minecraft 客户端");
+  if (!res.ok) throw new Error(i18n.global.t("toolbox.schematicAtlasFail"));
   const blob = await res.blob();
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement("canvas");

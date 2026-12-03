@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import UiStatus from "../components/UiStatus.vue";
 import { vSegmented } from "../composables/vSegmented";
+import { createLatestRequest } from "../composables/latestRequest";
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { copyText } from "../utils/clipboard";
@@ -109,13 +110,17 @@ async function pickJava() {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const file = await open({
     multiple: false,
-    filters: [{ name: "Java", extensions: ["exe"] }],
+    filters: [{ name: t("common.filterJava"), extensions: ["exe"] }],
     directory: false,
   });
   if (file) form.value.javaPath = file as string;
 }
 
 async function saveConfig() {
+  if (form.value.minMem > form.value.maxMem) {
+    message.error(t("serverDetail.memoryRangeInvalid"));
+    return;
+  }
   saving.value = true;
   try {
     await servers.update({
@@ -387,7 +392,9 @@ type EditorState = {
 };
 const editor = ref<EditorState | null>(null);
 
+const editorRequest = createLatestRequest();
 async function openEditor(f: ConfigFile) {
+  const isLatest = editorRequest.start();
   editor.value = {
     rel: f.rel,
     name: f.name,
@@ -399,6 +406,7 @@ async function openEditor(f: ConfigFile) {
   };
   try {
     const r = await api.readHostedServerFile(serverId, f.rel);
+    if (!isLatest()) return;
     let content = r.content;
     if (f.name.endsWith(".json")) {
       try {
@@ -407,11 +415,11 @@ async function openEditor(f: ConfigFile) {
         /* 非合法 JSON，原样显示 */
       }
     }
-    if (editor.value) editor.value.content = content;
+    editor.value.content = content;
   } catch (e) {
-    if (editor.value) editor.value.error = String(e);
+    if (isLatest()) editor.value.error = String(e);
   } finally {
-    if (editor.value) editor.value.loading = false;
+    if (isLatest()) editor.value.loading = false;
   }
 }
 

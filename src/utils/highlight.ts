@@ -63,7 +63,7 @@ const LANG_LABEL: Record<string, string> = {
   yml: "YAML",
   ini: "INI",
   xml: "XML",
-  lang: "语言文件",
+  lang: "codeEditor.lang.lang",
   mcmeta: "MCMeta",
   snbt: "SNBT",
   nbt: "NBT",
@@ -73,9 +73,9 @@ const LANG_LABEL: Record<string, string> = {
   lua: "Lua",
   py: "Python",
   sh: "Shell",
-  bat: "批处理",
-  log: "日志",
-  txt: "纯文本",
+  bat: "codeEditor.lang.bat",
+  log: "codeEditor.lang.log",
+  txt: "codeEditor.lang.txt",
   md: "Markdown",
   csv: "CSV",
   html: "HTML",
@@ -84,6 +84,6 @@ const LANG_LABEL: Record<string, string> = {
 
 /** 返回用于展示的语言名，未知扩展名返回大写的扩展名。 */
 export function langLabel(ext: string): string {
-  if (!ext) return "纯文本";
+  if (!ext) return "codeEditor.lang.txt";
   return LANG_LABEL[ext] ?? ext.toUpperCase();
 }

@@ -13,6 +13,7 @@ use crate::state::AppState;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn now_secs() -> u64 {
@@ -25,6 +26,32 @@ fn now_secs() -> u64 {
 /// 规整用户输入的 API root：去空白与尾部斜杠。
 pub fn normalize_root(root: &str) -> String {
     root.trim().trim_end_matches('/').to_string()
+}
+
+/// 皮肤站相关外部 URL 必须是公网 http(s)，防止借后端探测内网。
+fn validate_public_url(url: &reqwest::Url) -> Result<(), String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("地址协议不受支持".into());
+    }
+    let host = url
+        .host_str()
+        .ok_or("地址缺少主机名")?
+        .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".local") || !host.contains('.') {
+        return Err("地址指向本机或内网，已拒绝".into());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let internal = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+        if internal {
+            return Err("地址指向内网，已拒绝".into());
+        }
+    }
+    Ok(())
 }
 
 async fn post_json(state: &AppState, url: &str, body: &Value) -> Result<(u16, Value), String> {
@@ -85,12 +112,50 @@ pub struct YggLinks {
     pub register: String,
 }
 
-/// 登录结果：令牌 + 站点信息 + 可选角色列表（多角色时由用户挑选）。
+/// 皮肤站用户名密码登录的一次性会话：令牌只留在后端内存中，不下发 WebView。
+struct YggLoginSession {
+    access_token: String,
+    client_token: String,
+    server: String,
+    server_name: String,
+    expires_at: u64,
+}
+
+/// 暂存中的皮肤站登录会话，句柄只能通过一次 `yggdrasil_add_account` 消费。
+#[derive(Default)]
+pub struct YggLoginPending {
+    sessions: HashMap<String, YggLoginSession>,
+}
+
+impl YggLoginPending {
+    const TTL_SECS: u64 = 300;
+
+    fn store(&mut self, session: YggLoginSession) -> String {
+        let now = now_secs();
+        self.sessions.retain(|_, s| s.expires_at > now);
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.sessions.insert(id.clone(), session);
+        id
+    }
+
+    fn take(&mut self, id: &str) -> Result<YggLoginSession, String> {
+        let session = self
+            .sessions
+            .remove(id)
+            .ok_or_else(|| "登录会话已失效，请重新登录".to_string())?;
+        if session.expires_at <= now_secs() {
+            return Err("登录会话已过期，请重新登录".into());
+        }
+        Ok(session)
+    }
+}
+
+/// 登录结果：一次性句柄 + 站点信息 + 可选角色列表（多角色时由用户挑选）。
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct YggLoginResult {
-    pub access_token: String,
-    pub client_token: String,
+    /// 用它在后端完成角色登记；不含任何令牌
+    pub session_id: String,
     /// 规整后的 API root
     pub server: String,
     /// 站点 meta 里的 serverName（如 "LittleSkin"）
@@ -121,6 +186,9 @@ pub async fn yggdrasil_textures(
     if root.is_empty() || pid.is_empty() {
         return Ok(None);
     }
+    validate_public_url(
+        &reqwest::Url::parse(&root).map_err(|_| "皮肤站地址无效".to_string())?,
+    )?;
     let mut url = format!("{root}/sessionserver/session/minecraft/profile/{pid}");
     if cache_bust.unwrap_or(false) {
         // 时间戳放在 query 上：既绕开按 URL 缓存的 CDN，站点自身也会忽略这个参数
@@ -160,27 +228,25 @@ pub async fn yggdrasil_textures(
     let textures: Value = serde_json::from_slice(&decoded).map_err(|e| e.to_string())?;
     let skin_url = textures.pointer("/textures/SKIN/url").and_then(|v| v.as_str());
     let cape_url = textures.pointer("/textures/CAPE/url").and_then(|v| v.as_str());
-    // 皮肤站图片不带 CORS 头，由后端下载转 data URL，前端 canvas 才能裁头
-    async fn download(state: &AppState, url: &str) -> Result<Vec<u8>, String> {
-        let bytes = state
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| format!("下载纹理失败: {e}"))?
-            .bytes()
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(bytes.to_vec())
+    // 纹理 URL 来自皮肤站 JSON，不是可信输入：先做协议与主机边界校验，
+    // 再复用统一的图片字节 / 尺寸 / 格式预算，避免 SSRF 与内存耗尽。
+    async fn download(state: &AppState, url: &str) -> Result<(Vec<u8>, &'static str), String> {
+        let parsed = reqwest::Url::parse(url).map_err(|_| "纹理地址无效".to_string())?;
+        validate_public_url(&parsed)?;
+        crate::image_files::download(&state.client, url, false).await
     }
-    let encode =
-        |bytes: &[u8]| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
     let skin = match skin_url {
-        Some(u) => Some(encode(&download(&state, u).await?)),
+        Some(u) => {
+            let (bytes, mime) = download(&state, u).await?;
+            Some(crate::image_files::data_url(&bytes, mime))
+        }
         None => None,
     };
     let cape = match cape_url {
-        Some(u) => Some(encode(&download(&state, u).await?)),
+        Some(u) => {
+            let (bytes, mime) = download(&state, u).await?;
+            Some(crate::image_files::data_url(&bytes, mime))
+        }
         None => None,
     };
     if skin.is_none() && cape.is_none() {
@@ -189,7 +255,8 @@ pub async fn yggdrasil_textures(
     Ok(Some(json!({ "skin": skin, "cape": cape })))
 }
 
-/// 登录皮肤站：验证账号密码，返回令牌与该账号下的全部角色。
+/// 登录皮肤站：验证账号密码，返回一次性句柄与该账号下的全部角色。
+/// 令牌只暂存在后端，前端选定角色后凭句柄完成登记。
 /// 顺带拉取站点 meta，带出站点名与主页/注册链接（登录页展示用）。
 #[tauri::command]
 pub async fn yggdrasil_login(
@@ -200,10 +267,17 @@ pub async fn yggdrasil_login(
 ) -> Result<YggLoginResult, String> {
     let root = normalize_root(&server_url);
     if root.is_empty() {
-        return Err("请填写皮肤站 API 地址".into());
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::YGG_URL_EMPTY,
+            "请填写皮肤站 API 地址",
+        ));
     }
+    validate_public_url(&reqwest::Url::parse(&root).map_err(|_| "皮肤站地址无效".to_string())?)?;
     if username.trim().is_empty() || password.is_empty() {
-        return Err("请填写账号和密码".into());
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::YGG_CREDENTIALS,
+            "请填写账号和密码",
+        ));
     }
     // 先拉站点 meta：拿 serverName 与主页/注册链接，顺带验证地址是否可达
     let meta: Value = crate::download::get_json(&state.client, &root)
@@ -277,11 +351,26 @@ pub async fn yggdrasil_login(
         })
         .unwrap_or_default();
     if profiles.is_empty() {
-        return Err("该账号下没有角色，请先到皮肤站创建角色".into());
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::YGG_NO_CHARACTER,
+            "该账号下没有角色，请先到皮肤站创建角色",
+        ));
     }
+    let session_id = {
+        let mut pending = state
+            .ygg_login
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        pending.store(YggLoginSession {
+            access_token,
+            client_token,
+            server: root.clone(),
+            server_name: server_name.clone(),
+            expires_at: now_secs() + YggLoginPending::TTL_SECS,
+        })
+    };
     Ok(YggLoginResult {
-        access_token,
-        client_token,
+        session_id,
         server: root,
         server_name,
         profiles,
@@ -289,35 +378,39 @@ pub async fn yggdrasil_login(
     })
 }
 
-/// 把登录结果 + 用户选定的角色登记为一个皮肤站账号（同角色旧记录会被替换）。
+/// 凭一次性登录句柄 + 用户选定的角色登记皮肤站账号（同角色旧记录会被替换）。
 #[tauri::command]
 pub async fn yggdrasil_add_account(
     state: tauri::State<'_, AppState>,
-    server_url: String,
-    server_name: String,
-    access_token: String,
-    client_token: String,
+    session_id: String,
     profile_id: String,
     profile_name: String,
-) -> Result<Account, String> {
+) -> Result<Value, String> {
     if profile_id.is_empty() || profile_name.is_empty() {
         return Err("缺少角色信息".into());
     }
+    let session = {
+        let mut pending = state
+            .ygg_login
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        pending.take(&session_id)?
+    };
     let account = Account::Yggdrasil {
         uuid: profile_id,
         username: profile_name,
         created: now_secs(),
-        access_token,
-        client_token,
-        server: normalize_root(&server_url),
-        server_name: if server_name.trim().is_empty() {
+        access_token: session.access_token,
+        client_token: session.client_token,
+        server: session.server,
+        server_name: if session.server_name.trim().is_empty() {
             "自定义皮肤站".into()
         } else {
-            server_name.trim().to_string()
+            session.server_name.trim().to_string()
         },
     };
     crate::accounts::save_account(state.inner(), &account)?;
-    Ok(account)
+    Ok(account.public_value())
 }
 
 /// `/authserver/validate` 的三种结论。
@@ -379,11 +472,15 @@ async fn refresh(
                 .and_then(|m| m.as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or("令牌无效");
-            return Err(format!(
-                "皮肤站登录状态已失效（{detail}），请重新登录该账号后再启动"
+            return Err(crate::error_code::tagged(
+                crate::error_code::code::YGG_SESSION_EXPIRED,
+                format!("皮肤站登录状态已失效（{detail}），请重新登录该账号后再启动"),
             ));
         }
-        return Err(server_error(status, &body, "刷新令牌失败，请重新登录皮肤站"));
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::YGG_REFRESH,
+            server_error(status, &body, "刷新令牌失败，请重新登录皮肤站"),
+        ));
     }
     let access_token = body
         .get("accessToken")

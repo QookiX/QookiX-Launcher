@@ -32,6 +32,9 @@ pub struct ExportItem {
     pub size: u64,
     /// 右侧灰色补充说明
     pub hint: Option<String>,
+    /// 稳定徽章 key（disabled/online/unregistered），替代前端解析中文 hint
+    #[serde(default)]
+    pub badges: Vec<String>,
 }
 
 /// 一组勾选项
@@ -142,15 +145,6 @@ fn dir_size_cached(path: &Path) -> u64 {
     dir_size(path)
 }
 
-fn is_safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains("..")
-}
-
 /// 列出目录下的一级条目（文件+文件夹），key 为名称
 fn list_entries(dir: &Path) -> Vec<ExportItem> {
     let mut out = Vec::new();
@@ -158,7 +152,7 @@ fn list_entries(dir: &Path) -> Vec<ExportItem> {
     for e in rd.flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().to_string();
-        if !is_safe_name(&name) {
+        if !crate::fsutil::is_safe_filename(&name) {
             continue;
         }
         let size = if p.is_dir() { dir_size_cached(&p) } else { p.metadata().map(|m| m.len()).unwrap_or(0) };
@@ -167,6 +161,7 @@ fn list_entries(dir: &Path) -> Vec<ExportItem> {
             label: name,
             size,
             hint: None,
+            badges: Vec::new(),
         });
     }
     out.sort_by(|a, b| b.size.cmp(&a.size));
@@ -194,6 +189,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
             label: format!("Minecraft {}（{}）", inst.mc_version, loader_label(&inst)),
             size: 0,
             hint: Some("导入后需联网安装，不计入包内".into()),
+            badges: Vec::new(),
         }],
     });
 
@@ -218,7 +214,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                     continue;
                 }
                 let disk_name = e.file_name().to_string_lossy().to_string();
-                if !is_safe_name(&disk_name) || !disk_name.to_lowercase().ends_with(".jar") {
+                if !crate::fsutil::is_safe_filename(&disk_name) || !disk_name.to_lowercase().ends_with(".jar") {
                     continue;
                 }
                 let size = p.metadata().map(|m| m.len()).unwrap_or(0);
@@ -231,24 +227,27 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                     })
                     .unwrap_or(false);
                 let disabled = disk_name.to_lowercase().ends_with(".jar.disabled");
-                let mut hints: Vec<String> = Vec::new();
+                let mut badges: Vec<String> = Vec::new();
                 if disabled {
-                    hints.push("已禁用".into());
+                    badges.push("disabled".into());
                 }
-                hints.push(if remote {
-                    "在线来源，导入时重新下载".into()
+                let detail = if remote {
+                    badges.push("online".into());
+                    "在线来源，导入时重新下载"
                 } else if rec.is_some() {
-                    "本地文件，直接打包".into()
+                    "本地文件，直接打包"
                 } else {
-                    "未登记，直接打包".into()
-                });
+                    badges.push("unregistered".into());
+                    "未登记，直接打包"
+                };
                 mod_items.push(ExportItem {
                     key: disk_name.clone(),
                     label: rec
                         .and_then(|r| r.name.clone())
                         .unwrap_or_else(|| disk_name.trim_end_matches(".disabled").to_string()),
                     size,
-                    hint: Some(hints.join(" · ")),
+                    hint: Some(detail.into()),
+                    badges,
                 });
             }
         }
@@ -289,7 +288,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                 continue;
             }
             let name = e.file_name().to_string_lossy().to_string();
-            if !is_safe_name(&name) {
+            if !crate::fsutil::is_safe_filename(&name) {
                 continue;
             }
             world_items.push(ExportItem {
@@ -297,6 +296,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                 label: name,
                 size: dir_size_cached(&p),
                 hint: None,
+                badges: Vec::new(),
             });
         }
     }
@@ -340,6 +340,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
             label: f.clone(),
             size: dir_size_cached(&dir.join(f)),
             hint: Some("实例子目录".into()),
+            badges: Vec::new(),
         })
         .collect();
     if !folder_items.is_empty() {
@@ -371,7 +372,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                 continue;
             }
             let name = e.file_name().to_string_lossy().to_string();
-            if !is_safe_name(&name) || STANDARD_DIRS.contains(&name.as_str()) {
+            if !crate::fsutil::is_safe_filename(&name) || STANDARD_DIRS.contains(&name.as_str()) {
                 continue;
             }
             other_items.push(ExportItem {
@@ -379,6 +380,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
                 label: name,
                 size: dir_size_cached(&p),
                 hint: Some("未识别用途，确认需要再勾选".into()),
+                badges: Vec::new(),
             });
         }
     }
@@ -402,6 +404,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
             label: "游戏设置（键位、音量、视频）".into(),
             size: options_txt.metadata().map(|m| m.len()).unwrap_or(0),
             hint: Some("options.txt".into()),
+            badges: Vec::new(),
         });
     }
     let servers_dat = dir.join("servers.dat");
@@ -411,6 +414,7 @@ pub fn preview(state: &AppState, instance_id: &str) -> Result<ExportPreview, Str
             label: "多人游戏服务器列表".into(),
             size: servers_dat.metadata().map(|m| m.len()).unwrap_or(0),
             hint: Some("servers.dat".into()),
+            badges: Vec::new(),
         });
     }
     if !setting_items.is_empty() {
@@ -497,7 +501,7 @@ pub async fn identify_manual_mods(
                 continue;
             }
             let name = e.file_name().to_string_lossy().to_string();
-            if !is_safe_name(&name) || known.contains(&name) {
+            if !crate::fsutil::is_safe_filename(&name) || known.contains(&name) {
                 continue;
             }
             targets.push(name);
@@ -697,7 +701,7 @@ pub fn export_pack(
         .map(|m| (m.filename.as_str(), m))
         .collect();
     for disk_name in &selection.mods {
-        if !is_safe_name(disk_name) {
+        if !crate::fsutil::is_safe_filename(disk_name) {
             continue;
         }
         let rec = rec_by_disk.get(disk_name);
@@ -770,7 +774,7 @@ pub fn export_pack(
         ("screenshots", &selection.screenshots),
     ] {
         for name in sel {
-            if !is_safe_name(name) {
+            if !crate::fsutil::is_safe_filename(name) {
                 continue;
             }
             let src = instance_dir.join(folder).join(name);
@@ -789,7 +793,7 @@ pub fn export_pack(
 
     // ---- 世界存档 ----
     for world in &selection.worlds {
-        if !is_safe_name(world) {
+        if !crate::fsutil::is_safe_filename(world) {
             continue;
         }
         let src = instance_dir.join("saves").join(world);
@@ -800,7 +804,7 @@ pub fn export_pack(
 
     // ---- 实例子目录（config / kubejs / tacz ...）----
     for folder in &selection.folders {
-        if !is_safe_name(folder) {
+        if !crate::fsutil::is_safe_filename(folder) {
             continue;
         }
         let src = instance_dir.join(folder);
@@ -1010,6 +1014,7 @@ mod tests {
             ms_flow: Arc::new(Mutex::new(None)),
             shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
             ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+            ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
             java_cache: Mutex::new(None),
             terracotta: Mutex::new(None),
             pending_update: Mutex::new(crate::updater::UpdateCache::default()),

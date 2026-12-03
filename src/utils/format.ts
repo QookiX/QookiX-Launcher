@@ -31,6 +31,7 @@ function tt(key: string, named?: Record<string, unknown>): string {
  * 这是全库多数调用点的既有口径，勿随意调整精度。
  */
 export function fmtSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "--";
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + " GB";
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
   if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
@@ -42,6 +43,7 @@ export const fmtBytes = fmtSize;
 
 /** 下载速度（字节/秒）→ "2.3 MB/s" / "850 KB/s" / "12 B/s" */
 export function fmtSpeed(bps: number): string {
+  if (!Number.isFinite(bps) || bps < 0) return "--";
   if (bps >= 1024 ** 2) return (bps / 1024 ** 2).toFixed(1) + " MB/s";
   if (bps >= 1024) return (bps / 1024).toFixed(0) + " KB/s";
   return `${bps.toFixed(0)} B/s`;
@@ -83,6 +85,7 @@ export function fmtTime(sec: number): string {
 
 /** unix 毫秒 → "MM-DD HH:mm:ss"（下载中心口径） */
 export function fmtTimeMs(ms: number): string {
+  if (!Number.isFinite(ms)) return "--";
   const d = new Date(ms);
   return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
@@ -140,6 +143,7 @@ export function latencyInfo(
 
 /** 数量 → "247.8K" / "1.2M"（下载量/收藏数计数口径） */
 export function fmtCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "--";
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
   if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
   return String(n);
@@ -147,6 +151,7 @@ export function fmtCount(n: number): string {
 
 /** 秒数 → "12.5 小时" / "45 分钟" / "30 秒"（游玩时长口径） */
 export function fmtDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "--";
   if (sec >= 3600) return tt("format.durationHours", { n: (sec / 3600).toFixed(1) });
   if (sec >= 60) return tt("format.durationMinutes", { n: Math.round(sec / 60) });
   return tt("format.durationSeconds", { n: Math.round(sec) });

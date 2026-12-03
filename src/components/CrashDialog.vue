@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { useTauriListenerScope } from "../composables/tauriListeners";
+import { suppressCrashDialog } from "../composables/crashDialog";
 import { NButton, NModal } from "naive-ui";
 import { useI18n } from "vue-i18n";
 import DiagnosticsDialog from "./DiagnosticsDialog.vue";
@@ -60,6 +61,8 @@ const sevMeta = computed(() => {
 
 onMounted(async () => {
   unlisten = await listen<CrashInfo>("launch://crash", (e) => {
+    // AI 自动修复流程自己在监听同一事件做诊断，这段时间不弹窗打扰用户
+    if (suppressCrashDialog.value) return;
     info.value = e.payload;
     show.value = true;
   });

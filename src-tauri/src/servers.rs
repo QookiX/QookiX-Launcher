@@ -37,13 +37,24 @@ pub fn get_server(state: &AppState, id: &str) -> Result<ServerConfig, String> {
     serde_json::from_str(&text).map_err(|e| format!("服务器数据损坏: {e}"))
 }
 
+/// server.json 写入串行锁：start 时的 last_started 回写与其它配置修改
+/// 都是 load→modify→save，不加锁会互相覆盖（A57）。
+static SERVERS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn save_server(state: &AppState, server: &ServerConfig) -> Result<(), String> {
+    let _guard = SERVERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = server_meta_path(state, &server.id);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(server).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())
+    // 原子写：先写临时文件再替换，避免半写 json / 与回写互相覆盖
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 /// 从服务器的 `server.properties` 读取 `motd`，并解码 Java properties 转义
@@ -246,18 +257,20 @@ pub async fn install_server_core(
         ServerCore::Vanilla => {
             let _ = app.emit(
                 "server://install-progress",
-                serde_json::json!({ "serverId": id, "phase": "正在获取版本信息…", "done": 0, "total": 1 }),
+                serde_json::json!({ "serverId": id, "phase": "serverInstall.fetchVersion", "done": 0, "total": 1 }),
             );
             let vj = crate::mcmeta::fetch_version_json(state, &server.mc_version).await?;
             let dl = vj
                 .downloads
                 .server
                 .ok_or_else(|| format!("版本 {} 没有官方服务端核心", server.mc_version))?;
-            let dl_phase = format!("正在下载服务端核心（{}）…", server.mc_version);
-            download_file_to_with_progress(&app, &state.client, &dl.url, &jar_path, id, &dl_phase, None).await?;
+            download_file_to_with_progress(
+                &app, &state.client, &dl.url, &jar_path, id,
+                "serverInstall.downloadCore", Some(&server.mc_version), None,
+            ).await?;
             let _ = app.emit(
                 "server://install-progress",
-                serde_json::json!({ "serverId": id, "phase": "完成", "done": 1, "total": 1 }),
+                serde_json::json!({ "serverId": id, "phase": "serverInstall.done", "done": 1, "total": 1 }),
             );
             Ok(())
         }
@@ -284,6 +297,7 @@ async fn download_file_to_with_progress(
     dest: &Path,
     id: &str,
     phase: &str,
+    phase_arg: Option<&str>,
     ua: Option<&str>,
 ) -> Result<(), String> {
     let mut req = client.get(url).timeout(std::time::Duration::from_secs(600));
@@ -300,9 +314,10 @@ async fn download_file_to_with_progress(
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
 
-    let result = download_stream_inner(app, resp, dest, id, phase, total).await;
+    let result = download_stream_inner(app, resp, dest, id, phase, phase_arg, total).await;
     if result.is_err() {
-        let _ = std::fs::remove_file(dest);
+        // 只删临时文件，绝不碰可能已存在的旧核心
+        let _ = std::fs::remove_file(dest.with_extension("jar.part"));
     }
     result
 }
@@ -313,9 +328,12 @@ async fn download_stream_inner(
     dest: &Path,
     id: &str,
     phase: &str,
+    phase_arg: Option<&str>,
     total: u64,
 ) -> Result<(), String> {
-    let mut file = tokio::fs::File::create(dest)
+    // 写到同目录临时文件，成功后再原子替换，避免下载失败截断旧核心（A54）
+    let tmp = dest.with_extension("jar.part");
+    let mut file = tokio::fs::File::create(&tmp)
         .await
         .map_err(|e| format!("创建文件失败: {e}"))?;
     use futures_util::StreamExt;
@@ -324,7 +342,7 @@ async fn download_stream_inner(
     let mut done: u64 = 0;
     let mut last_emit = std::time::Instant::now();
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": phase, "done": 0, "total": total
+        "serverId": id, "phase": phase, "phaseArg": phase_arg, "done": 0, "total": total
     }));
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("读取数据失败: {e}"))?;
@@ -334,7 +352,7 @@ async fn download_stream_inner(
         done += chunk.len() as u64;
         if last_emit.elapsed() >= std::time::Duration::from_millis(120) {
             let _ = app.emit("server://install-progress", serde_json::json!({
-                "serverId": id, "phase": phase, "done": done, "total": total
+                "serverId": id, "phase": phase, "phaseArg": phase_arg, "done": done, "total": total
             }));
             last_emit = std::time::Instant::now();
         }
@@ -345,8 +363,14 @@ async fn download_stream_inner(
     }
     let final_total = if total > 0 { total } else { done };
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": phase, "done": final_total, "total": final_total
+        "serverId": id, "phase": phase, "phaseArg": phase_arg, "done": final_total, "total": final_total
     }));
+    // 校验通过后才替换正式核心；Windows rename 不覆盖，先删旧文件
+    drop(file);
+    if dest.exists() {
+        tokio::fs::remove_file(dest).await.map_err(|e| e.to_string())?;
+    }
+    tokio::fs::rename(&tmp, dest).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -378,9 +402,9 @@ async fn download_papermc_core(
     let core_name = if is_spigot { "Paper (兼容 Spigot)" } else { core.as_str() };
 
     let init_phase = if is_spigot {
-        "Spigot 无预编译包，使用兼容的 Paper 核心…"
+        "serverInstall.spigotFallback"
     } else {
-        "正在获取版本信息…"
+        "serverInstall.fetchVersion"
     };
     let _ = app.emit("server://install-progress", serde_json::json!({
         "serverId": id, "phase": init_phase, "done": 0, "total": 1
@@ -428,14 +452,14 @@ async fn download_papermc_core(
         .and_then(|u| u.as_str())
         .ok_or("无法解析下载 URL")?;
 
-    let dl_phase = format!("正在下载 {core_name} 核心…");
     download_file_to_with_progress(
-        &app, &state.client, dl_url, &jar_path, id, &dl_phase, Some(PAPERMC_UA),
+        &app, &state.client, dl_url, &jar_path, id,
+        "serverInstall.downloadCore", Some(core_name), Some(PAPERMC_UA),
     )
     .await?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "完成", "done": 1, "total": 1
+        "serverId": id, "phase": "serverInstall.done", "done": 1, "total": 1
     }));
     Ok(())
 }
@@ -450,7 +474,7 @@ async fn download_purpur_core(
     let jar_path = server_dir(state, id).join("server.jar");
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在获取版本信息…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.fetchVersion", "done": 0, "total": 1
     }));
     let url = format!("https://api.purpurmc.org/v2/purpur/{}", mc_version);
     let resp: serde_json::Value = crate::download::get_json(&state.client, &url)
@@ -466,10 +490,13 @@ async fn download_purpur_core(
         "https://api.purpurmc.org/v2/purpur/{}/{}/download",
         mc_version, latest
     );
-    download_file_to_with_progress(&app, &state.client, &dl_url, &jar_path, id, "正在下载 Purpur 核心…", None).await?;
+    download_file_to_with_progress(
+        &app, &state.client, &dl_url, &jar_path, id,
+        "serverInstall.downloadCore", Some(mc_version), None,
+    ).await?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "完成", "done": 1, "total": 1
+        "serverId": id, "phase": "serverInstall.done", "done": 1, "total": 1
     }));
     Ok(())
 }
@@ -540,7 +567,7 @@ async fn download_fabric_core(
         .ok_or("未找到 Java 运行时，请先在设置中配置 Java")?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在获取版本信息…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.fetchVersion", "done": 0, "total": 1
     }));
 
     let meta_url = crate::mirror::rewrite(
@@ -580,10 +607,13 @@ async fn download_fabric_core(
     let installer_url = format!("{}/{}/{}", maven_base, installer_ver, installer_jar);
     let installer_path = dir.join("installer.jar");
 
-    download_file_to_with_progress(&app, &state.client, &installer_url, &installer_path, id, "正在下载安装器…", None).await?;
+    download_file_to_with_progress(
+        &app, &state.client, &installer_url, &installer_path, id,
+        "serverInstall.downloadInstaller", None, None,
+    ).await?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在安装 Fabric 核心…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.installFabric", "done": 0, "total": 1
     }));
 
     let dir_str = dir.to_string_lossy().to_string();
@@ -600,7 +630,7 @@ async fn download_fabric_core(
     // Fabric installer 不会自动下载原版 server jar，需手动下载（始终覆盖，避免旧 launcher 拋留）
     let vanilla_jar = dir.join("server.jar");
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在下载原版服务端核心…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.downloadVanilla", "done": 0, "total": 1
     }));
     let vj = crate::mcmeta::fetch_version_json(state, mc_version).await?;
     let dl = vj
@@ -609,7 +639,8 @@ async fn download_fabric_core(
         .ok_or_else(|| format!("版本 {} 没有官方服务端核心", mc_version))?;
     let vanilla_url = crate::mirror::server_jar_url(state, &dl.url, mc_version);
     download_file_to_with_progress(
-        &app, &state.client, &vanilla_url, &vanilla_jar, id, "正在下载原版服务端核心…", None,
+        &app, &state.client, &vanilla_url, &vanilla_jar, id,
+        "serverInstall.downloadVanilla", None, None,
     )
     .await?;
 
@@ -629,7 +660,7 @@ async fn download_fabric_core(
     }
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "完成", "done": 1, "total": 1
+        "serverId": id, "phase": "serverInstall.done", "done": 1, "total": 1
     }));
     Ok(())
 }
@@ -646,7 +677,7 @@ async fn download_forge_core(
         .ok_or("未找到 Java 运行时，请先在设置中配置 Java")?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在获取版本信息…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.fetchVersion", "done": 0, "total": 1
     }));
 
     let meta_url = crate::mirror::rewrite(
@@ -674,17 +705,20 @@ async fn download_forge_core(
     let installer_url = format!("{}/{}/forge-{}-installer.jar", maven_base, version, version);
     let installer_path = dir.join("installer.jar");
 
-    download_file_to_with_progress(&app, &state.client, &installer_url, &installer_path, id, "正在下载安装器…", None).await?;
+    download_file_to_with_progress(
+        &app, &state.client, &installer_url, &installer_path, id,
+        "serverInstall.downloadInstaller", None, None,
+    ).await?;
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "正在安装 Forge 核心（可能需要数分钟）…", "done": 0, "total": 1
+        "serverId": id, "phase": "serverInstall.installForge", "done": 0, "total": 1
     }));
     run_installer(&java.path, &installer_path, &dir, &["--installServer"]).await?;
 
     let _ = std::fs::remove_file(&installer_path);
 
     let _ = app.emit("server://install-progress", serde_json::json!({
-        "serverId": id, "phase": "完成", "done": 1, "total": 1
+        "serverId": id, "phase": "serverInstall.done", "done": 1, "total": 1
     }));
     Ok(())
 }
@@ -829,33 +863,10 @@ fn estimate_java_version(mc_version: &str) -> u32 {
 }
 
 /// 把用户自定义 JVM 参数字符串拆成单独参数：支持双引号包裹含空格的参数
-/// （如 `-javaagent:"C:\Program Files\x.jar"`），未加引号时按空白拆分；
-/// 换行也作为分隔符，方便一行一个参数地填写。比 split_whitespace 更稳。
-fn split_jvm_args(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_quote = false;
-    for ch in s.chars() {
-        match ch {
-            '"' => in_quote = !in_quote,
-            c if c.is_whitespace() && !in_quote => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
 fn append_jar_args(command: &mut Command, max: &str, min: &str, extra: Option<&str>, jar: &str) {
     command.args([max, min]);
     if let Some(extra) = extra {
-        command.args(split_jvm_args(extra));
+        command.args(crate::util::split_quoted_args(extra));
     }
     command.args(["-jar", jar, "nogui"]);
 }
@@ -900,7 +911,8 @@ pub async fn start_server(
             let vj = crate::mcmeta::fetch_version_json(state, &server.mc_version).await?;
             if let Some(dl) = vj.downloads.server {
                 download_file_to_with_progress(
-                    &app, &state.client, &dl.url, &vanilla, id, "正在补下载原版服务端核心…", None,
+                    &app, &state.client, &dl.url, &vanilla, id,
+                    "serverInstall.downloadVanilla", None, None,
                 )
                 .await?;
                 let _ = app.emit("server://log", serde_json::json!({

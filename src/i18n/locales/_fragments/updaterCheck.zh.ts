@@ -15,4 +15,13 @@ export default {
   forceRestarting: "下载完成，正在重启…",
   forceRetry: "重试",
   forceUpdateNow: "立即更新",
+  // 下载中心条目文案
+  downloadSource: "启动器更新",
+  downloadPreparing: "准备下载更新…",
+  downloading: "下载中 {percent}%…",
+  downloadingPlain: "下载中…",
+  downloadedWithVersion: "v{version} 已下载，点击标题栏「重启以更新」安装",
+  downloadFailed: "更新失败：{detail}",
+  mismatch: "下载结果与已确认的更新版本不匹配",
+  noDownloadedUpdate: "没有已下载的更新",
 };

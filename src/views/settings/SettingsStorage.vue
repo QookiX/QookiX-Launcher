@@ -8,7 +8,13 @@ import type { StorageStats } from "../../types";
 import { IconCloud } from "../../components/icons";
 import { useI18n } from "vue-i18n";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
+
+/** 后端按稳定 key 标识存储分类，label 仅作旧数据回退 */
+function catLabel(key: string, fallback: string): string {
+  const k = `settings.storage.cat.${key}`;
+  return te(k) ? t(k) : fallback;
+}
 const message = useMessage();
 const dialog = useDialog();
 const emit = defineEmits<{ openCloud: []; openAccounts: [] }>();
@@ -177,7 +183,7 @@ onMounted(loadStats);
             <ul class="storage-legend">
               <li v-for="cat in visibleCats" :key="cat.key">
                 <span class="legend-dot" :style="{ background: DONUT_COLORS[cat.key] ?? '#64748b' }"></span>
-                <span class="legend-name">{{ cat.label }}</span>
+                <span class="legend-name">{{ catLabel(cat.key, cat.label) }}</span>
                 <span class="legend-size">{{ fmtSize(cat.size) }}</span>
                 <span class="legend-pct">{{ pct(cat.size) }}%</span>
               </li>

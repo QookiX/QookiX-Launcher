@@ -15,6 +15,7 @@ export default {
     login: "Sign in to Shimu Space",
     waiting: "The browser is open — click \"Allow\" on the authorization page. The launcher will pick it up automatically.",
     loginSuccess: "Signed in to Shimu Space",
+    authCancelled: "Shimu Space authorization cancelled",
     loggedOut: "Signed out of Shimu Space",
     loggedInHint: "The access token is valid for 3 days; re-authorize after it expires.",
     expiresAt: "Valid until {time}",

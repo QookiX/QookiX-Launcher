@@ -157,7 +157,33 @@ pub async fn launch_game(
 
     // ---- classpath ----
     let features = features_map(resolution.is_some());
-    let lib_entries = resolve_classpath_entries(state, &version_json, &features);
+    let mut lib_entries = resolve_classpath_entries(state, &version_json, &features);
+
+    // Forge/NeoForge 的 `:client` 和 `:universal` 两个产物都不该进 classpath：
+    // FML 会用 `--fml.neoForgeVersion` + `-DlibraryDirectory` 自己从 libraries
+    // 定位它们，并组装成模块层。手动塞进去会出两种致命错误（都是实测踩到的）：
+    //
+    // 1) `:client` 里是重映射过的完整 MC 类，与 FML 提供的 minecraft 模块形成
+    //    split package：
+    //      ResolutionException: Module minecraft contains package net.minecraft...
+    //      module neoforge exports package net.minecraft... to minecraft
+    // 2) `:universal` 只是被当成普通 classpath jar，FML 不会把它注册成 neoforge
+    //    mod，于是所有模组都报
+    //      Mod ID: 'neoforge' ... Actual version: '[MISSING]'
+    //    看起来像"几十个模组全缺前置"，实际是加载器本体没注册。
+    //
+    // 这两个错误叠在一起时，游戏甚至走不到模组构造阶段。
+    if matches!(
+        instance.loader,
+        crate::models::LoaderType::Forge | crate::models::LoaderType::NeoForge
+    ) {
+        lib_entries.retain(|e| {
+            let n = e.name.as_str();
+            let loader_self =
+                n.starts_with("net.neoforged:neoforge:") || n.starts_with("net.minecraftforge:forge:");
+            !(loader_self && (n.ends_with(":client") || n.ends_with(":universal") || n.contains(":client:")))
+        });
+    }
 
     // 启动前依赖完整性检查：classpath 里指向不存在/损坏的 jar 时，Java 只会抛
     // ClassNotFoundException（典型如 org/lwjgl/Version），而 Fabric 会把它包装成

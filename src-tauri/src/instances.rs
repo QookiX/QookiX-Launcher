@@ -298,13 +298,24 @@ pub fn load_groups(state: &AppState) -> Vec<InstanceGroup> {
         .unwrap_or_default()
 }
 
+/// 分组文件的读改写串行锁：create/rename/delete/reorder 都是 load→modify→save，
+/// 不加锁并发调用会互相覆盖（A56）。
+static GROUPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn save_groups(state: &AppState, groups: &[InstanceGroup]) -> Result<(), String> {
     let path = groups_path(state);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(groups).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    // 原子写：先写同目录临时文件再 rename，避免写一半崩溃留下截断的 json
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+    // Windows 的 rename 不能覆盖已存在文件，先移除旧文件（窗口极小且有锁保护）
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 /// 仅读取分组，缺失时回退为空列表（groups.json 本身就是唯一数据源）。
@@ -320,6 +331,7 @@ pub fn create_group(
     if name.len() > 40 {
         return Err("分组名称过长（最多 40 个字符）".into());
     }
+    let _guard = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut groups = load_groups(state);
     if groups.iter().any(|g| g.name == name) {
         return Err("已存在同名分组".into());
@@ -354,6 +366,7 @@ pub fn rename_group(
     if name.len() > 40 {
         return Err("分组名称过长（最多 40 个字符）".into());
     }
+    let _guard = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut groups = load_groups(state);
     if groups.iter().any(|g| g.name == name && g.id != id) {
         return Err("已存在同名分组".into());
@@ -372,6 +385,7 @@ pub fn rename_group(
 
 /// 删除分组：其中的实例会被移回"未分组"，不会被删除。
 pub fn delete_group(state: &AppState, id: &str) -> Result<(), String> {
+    let _guard = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut groups = load_groups(state);
     let before = groups.len();
     groups.retain(|g| g.id != id);
@@ -396,6 +410,7 @@ pub fn delete_group(state: &AppState, id: &str) -> Result<(), String> {
 
 /// 按给定 id 顺序重排分组（未知 id 忽略，未列出的分组保持相对顺序追加到末尾）。
 pub fn reorder_groups(state: &AppState, ids: Vec<String>) -> Result<Vec<InstanceGroup>, String> {
+    let _guard = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let groups = load_groups(state);
     let mut ordered: Vec<InstanceGroup> = Vec::with_capacity(groups.len());
     for id in ids {

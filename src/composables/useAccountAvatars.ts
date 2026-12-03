@@ -145,7 +145,12 @@ async function refreshOnlineAvatar(uuid: string, url: string) {
     // 与现有缓存相同则跳过，避免无谓的 <img src> 切换闪烁
     if (dataUrl && dataUrl !== onlineAvatarCache[uuid]) {
       onlineAvatarCache[uuid] = dataUrl;
-      localStorage.setItem(`${ONLINE_AVATAR_PREFIX}${uuid}`, dataUrl);
+      // 配额满 / 隐私模式下 localStorage 会抛，不能因此中断头像刷新链路
+      try {
+        localStorage.setItem(`${ONLINE_AVATAR_PREFIX}${uuid}`, dataUrl);
+      } catch {
+        /* 缓存写失败不影响内存态 */
+      }
     }
     // 拉到图说明链路通了：把「三级回退」的失败计数清掉，别再卡在兜底图标上
     if (dataUrl) delete avatarAttempt[uuid];

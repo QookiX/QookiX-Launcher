@@ -37,8 +37,16 @@ pub async fn download_icon(
         return None;
     }
     let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    // 图标预算 2 MiB，且必须是真实 PNG（别把错误页当图标写盘）
+    const MAX_ICON: usize = 2 * 1024 * 1024;
     let bytes = resp.bytes().await.ok()?;
-    if bytes.len() < 8 {
+    if bytes.len() < 8 || bytes.len() > MAX_ICON {
+        return None;
+    }
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         return None;
     }
     std::fs::create_dir_all(instance_dir).ok()?;
@@ -59,12 +67,17 @@ pub fn extract_archive_icon(path: &std::path::Path, kind: &str) -> Option<String
         _ => &["icon.png", "pack.png"],
     };
     for name in image_candidates {
-        if let Ok(mut entry) = archive.by_name(name) {
+        if let Ok(entry) = archive.by_name(name) {
             if entry.is_dir() {
                 continue;
             }
             let mut buf = Vec::new();
-            Read::read_to_end(&mut entry, &mut buf).ok()?;
+            // 图标预算 2 MiB：恶意 zip 的巨型条目不能撑爆内存
+            const MAX_ICON: u64 = 2 * 1024 * 1024;
+            Read::read_to_end(&mut entry.take(MAX_ICON + 1), &mut buf).ok()?;
+            if buf.len() > MAX_ICON as usize {
+                continue;
+            }
             if let Some(p) = save_icon_buf(buf) {
                 return Some(p);
             }
@@ -171,6 +184,30 @@ fn parse_json_authors(val: &serde_json::Value) -> Option<Vec<String>> {
     }
 }
 
+/// 去掉行尾 `#` 注释（引号内的 # 不算）。
+/// 不剥的话 `modId="createaddition" #mandatory` 会被解析成
+/// `"createaddition" #mandatory`，mod id 就再也匹配不上依赖声明了。
+fn strip_toml_comment(s: &str) -> &str {
+    let mut in_quote: Option<char> = None;
+    for (i, c) in s.char_indices() {
+        match in_quote {
+            Some(q) => {
+                if c == q {
+                    in_quote = None;
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    in_quote = Some(c);
+                } else if c == '#' {
+                    return &s[..i];
+                }
+            }
+        }
+    }
+    s
+}
+
 /// 极简 mods.toml 值解析：支持 "str" / 'str' / ["a","b"] / bare。
 fn parse_toml_value(s: &str) -> Option<String> {
     let s = s.trim();
@@ -218,7 +255,8 @@ fn parse_mods_toml(text: &str) -> Option<ModJarMeta> {
                 dep_required = true;
             }
             // 只认第一个 [[mods]] 块，后续同名块不再覆盖元数据
-            in_mods = trimmed == "[[mods]]" && !found_mod_id;
+            // 容忍 `[[mods]]  # comment` 这种带行尾注释的写法，严格相等会漏掉整包
+            in_mods = trimmed.starts_with("[[mods]]") && !found_mod_id;
             in_dep = trimmed.starts_with("[[dependencies.");
             continue;
         }
@@ -235,7 +273,7 @@ fn parse_mods_toml(text: &str) -> Option<ModJarMeta> {
         }
         let Some(eq) = trimmed.find('=') else { continue };
         let key = trimmed[..eq].trim();
-        let value = trimmed[eq + 1..].trim();
+        let value = strip_toml_comment(trimmed[eq + 1..].trim());
         let Some(v) = parse_toml_value(value) else { continue };
 
         if in_dep {
@@ -398,17 +436,40 @@ pub fn parse_mod_jar(path: &Path) -> Option<ModJarMeta> {
         found = true;
     }
 
-    for name in ["META-INF/mods.toml", "META-INF/neoforge.mods.toml"] {
-        if found { break; }
-        let Ok(mut entry) = archive.by_name(name) else { continue };
-        let mut buf = Vec::new();
-        if Read::read_to_end(&mut entry, &mut buf).is_err() { continue; }
-        let text = String::from_utf8_lossy(&buf).to_string();
-        if let Some(m) = parse_mods_toml(&text) {
-            icon_ref = m.icon.clone();
-            meta = m;
-            meta.loader = if name.contains("neoforge") { Some("neoforge".into()) } else { Some("forge".into()) };
-            found = true;
+    if !found {
+        // NeoForge 允许自定义文件名：`META-INF/<modid>.mods.toml`（JEI、Create 附属
+        // 这类打包方式很常见）。只认两个固定名字会漏掉它们的依赖声明，版本体检
+        // 就看不到这些模组的约束，等于留了个盲区。
+        let mut names: Vec<String> = Vec::new();
+        for name in archive.file_names() {
+            if let Some(rest) = name.strip_prefix("META-INF/") {
+                if rest.ends_with(".mods.toml") && !rest.contains('/') {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        // 标准名优先，其次按文件名排序保证结果稳定
+        names.sort_by_key(|n| match n.as_str() {
+            "META-INF/neoforge.mods.toml" => 0,
+            "META-INF/mods.toml" => 1,
+            _ => 2,
+        });
+        for name in names {
+            let Ok(mut entry) = archive.by_name(&name) else { continue };
+            let mut buf = Vec::new();
+            if Read::read_to_end(&mut entry, &mut buf).is_err() { continue; }
+            let text = String::from_utf8_lossy(&buf).to_string();
+            if let Some(m) = parse_mods_toml(&text) {
+                icon_ref = m.icon.clone();
+                meta = m;
+                meta.loader = if text.contains("javafml") || name.contains("neoforge") {
+                    Some("neoforge".into())
+                } else {
+                    Some("forge".into())
+                };
+                found = true;
+                break;
+            }
         }
     }
 

@@ -14,6 +14,7 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
   let viewer: SkinViewer | null = null;
   let ro: ResizeObserver | null = null;
   let currentSrc: string | null = null;
+  let loadGeneration = 0;
   const animation = ref<AnimationKind>("idle");
   const autoRotate = ref(false);
   const model = ref<ModelKind>("default");
@@ -47,6 +48,7 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
   async function loadSkinFromSrc(src: string | null, modelOverride?: ModelKind): Promise<boolean> {
     if (!viewer) init();
     if (!viewer) return false;
+    const generation = ++loadGeneration;
     currentSrc = src;
     if (!src) {
       viewer.loadSkin(null);
@@ -59,7 +61,7 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
       // 否则同源皮肤会早退、model（纤细/经典胳膊宽度）不会生效。
       viewer.loadSkin(null);
       await viewer.loadSkin(src, { model: m });
-      return true;
+      return generation === loadGeneration;
     } catch {
       return false;
     }
@@ -68,12 +70,14 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
   async function setModel(m: ModelKind) {
     model.value = m;
     if (!viewer || !currentSrc) return;
+    const generation = ++loadGeneration;
+    const src = currentSrc;
     try {
       // 同一张皮肤纹理时，skinview3d 的 loadSkin 会因为 source 相同而直接
       // 早退、不重建几何体，于是 model（slim/classic 胳膊宽度）不会变。
       // 先清空再带 model 重新加载，强制走重建路径，预览才会跟着切纤细/经典。
       viewer.loadSkin(null);
-      await viewer.loadSkin(currentSrc, { model: m });
+      if (generation === loadGeneration) await viewer.loadSkin(src, { model: m });
     } catch {
       /* ignore */
     }

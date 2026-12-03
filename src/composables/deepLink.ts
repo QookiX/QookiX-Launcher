@@ -108,10 +108,10 @@ async function handleShimuCallback(url: URL) {
     const res = await store.handleCallback(url.toString());
     if (res === "ignored") return;
     if (res === "denied") {
-      notifyWarning("拾木空间授权已取消");
+      notifyWarning(i18n.global.t("shimu.authCancelled"));
       return;
     }
-    notifySuccess("拾木空间登录成功");
+    notifySuccess(i18n.global.t("shimu.loginSuccess"));
   } catch (e) {
     notifyError(shimuErrorMessage(e));
   }
@@ -141,7 +141,7 @@ async function handleYggOauthCallback(url: URL) {
 async function launchByAlias(alias: string) {
   const a = alias.trim().toLowerCase();
   if (!a) {
-    notifyWarning("协议缺少实例别名：qookix://launch/<别名>");
+    notifyWarning(i18n.global.t("deepLink.missingAlias"));
     return;
   }
   try {
@@ -149,13 +149,13 @@ async function launchByAlias(alias: string) {
     await instances.load();
     const inst = instances.instances.find((i) => (i.alias ?? "").toLowerCase() === a);
     if (!inst) {
-      notifyError(`未找到别名为「${a}」的实例`);
+      notifyError(i18n.global.t("deepLink.instanceNotFound", { alias: a }));
       return;
     }
     await api.launchInstance(inst.id);
-    notifySuccess(`正在启动「${inst.name}」`);
+    notifySuccess(i18n.global.t("deepLink.launching", { name: inst.name }));
   } catch (e) {
-    notifyError("启动失败：" + String(e));
+    notifyError(i18n.global.t("deepLink.launchFailed", { error: String(e) }));
   }
 }
 

@@ -1,18 +1,11 @@
 import { defineStore } from "pinia";
 import { api } from "../api";
+import { enqueue } from "../utils/promiseQueue";
 import type { JavaInfo, Settings } from "../types";
 
 const JAVA_CACHE_TTL = 60_000;
 
 const savedSettings = new WeakMap<object, Settings>();
-const pendingSettings = new WeakMap<object, Promise<unknown>>();
-
-function enqueue<T>(store: object, save: () => Promise<T>): Promise<T> {
-  const previous = pendingSettings.get(store) ?? Promise.resolve();
-  const next = previous.catch(() => {}).then(save);
-  pendingSettings.set(store, next);
-  return next;
-}
 
 function copySettings(settings: Settings): Settings {
   return JSON.parse(JSON.stringify(settings)) as Settings;

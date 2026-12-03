@@ -158,7 +158,7 @@ export default {
     proxyDirect: "直连，不经过任何代理",
     proxyCustom:
       "自定义代理，用于绕过 CDN 下载失败（404/连接失败），修改后需重启启动器生效",
-    translate: "描述翻译",
+    translate: "翻译与 AI 模型",
     translateDefault: "内置服务",
     translateCustom: "自定义 API（OpenAI 兼容）",
     translateBaidu: "百度翻译网页（跳转浏览器）",
@@ -168,11 +168,11 @@ export default {
     translateMissingFields: "请先填写 API 地址、API Key 和模型名",
     translateOk: "连接成功，翻译服务可用",
     translateCustomHint:
-      "使用 OpenAI 兼容的 /chat/completions 接口，由你自己的 AI 完成翻译，不消耗内置服务配额。两套服务的翻译缓存相互独立；「翻译有问题」反馈仅内置服务支持。",
+      "使用 OpenAI 兼容的 /chat/completions 接口，由你自己的 AI 完成翻译，不消耗内置服务配额。这套地址与 Key 同时供「定制整合包 → 在本机生成」使用，填一次即可。两套服务的翻译缓存相互独立；「翻译有问题」反馈仅内置服务支持。",
     translateBaiduHint:
       "点选内容卡片时会用系统浏览器打开百度翻译网页（自动带上该内容的英文描述），翻译结果由你在网页上自行查看。此方式不在本地产生翻译记录，也不消耗任何服务配额。",
     translateDefaultHint:
-      "使用内置翻译服务（支持 Modrinth 与 CurseForge 内容）。配额有限，如果你有自己的 AI API（OpenAI 兼容），可在上方切换为自定义服务。",
+      "使用内置翻译服务（支持 Modrinth 与 CurseForge 内容）。配额有限，如果你有自己的 AI API（OpenAI 兼容），可在上方切换为自定义服务——它同时可用于「定制整合包」的本机生成。",
     clearing: "清理中…",
     clearDefaultCache: "清空内置服务缓存",
     clearCustomCache: "清空自定义 API 缓存",
@@ -244,6 +244,16 @@ export default {
     clearPartial: "已释放 {size}。未清理的缓存：{details}",
     javaDownloadInUse: "Java 下载缓存正在使用中",
     clearFailed: "清除缓存失败：{error}",
+    cat: {
+      instances: "游戏实例",
+      servers: "服务器实例",
+      libraries: "库文件",
+      assets: "资源文件",
+      versions: "版本文件",
+      runtime: "Java 运行时",
+      logs: "日志",
+      cache: "缓存",
+    },
   },
   about: {
     slogan: "现代化、简洁、无广告的 Minecraft 启动器",

@@ -1000,18 +1000,14 @@ export const api = {
 
   yggdrasilLogin: (serverUrl: string, username: string, password: string) =>
     invoke<{
-      accessToken: string;
-      clientToken: string;
+      sessionId: string;
       server: string;
       serverName: string;
       links: { homepage: string; register: string };
       profiles: { id: string; name: string }[];
     }>("yggdrasil_login", { serverUrl, username, password }),
   yggdrasilAddAccount: (payload: {
-    serverUrl: string;
-    serverName: string;
-    accessToken: string;
-    clientToken: string;
+    sessionId: string;
     profileId: string;
     profileName: string;
   }) => invoke<Account>("yggdrasil_add_account", payload),

@@ -11,6 +11,7 @@ import { NSelect, useDialog, useMessage } from "naive-ui";
 import { api } from "../../api";
 import { copyText } from "../../utils/clipboard";
 import { useNbtLabels } from "../../composables/useNbtLabels";
+import { createLatestRequest } from "../../composables/latestRequest";
 import type { NbtNode } from "../../types";
 import TreeNode from "./TreeNode.vue";
 
@@ -97,17 +98,20 @@ function target() {
       };
 }
 
+const treeRequest = createLatestRequest();
 async function load() {
+  const isLatest = treeRequest.start();
   loading.value = true;
   try {
     const r = await target().read();
+    if (!isLatest()) return;
     root.value = r.root;
     // 展开根节点（level.dat 是 Data，区块是 Chunk）
     expanded.value = new Set([r.root.name]);
   } catch (e) {
-    message.error(String(e));
+    if (isLatest()) message.error(String(e));
   } finally {
-    loading.value = false;
+    if (isLatest()) loading.value = false;
   }
 }
 
@@ -200,6 +204,7 @@ async function commitAdd() {
 }
 
 function removeNode(path: string[], name: string) {
+  if (blocked()) return;
   dialog.warning({
     title: t("nbt.deleteNodeTitle"),
     content: `${t("nbt.deleteNodeConfirm")}：${name}`,

@@ -277,7 +277,7 @@ export default {
       remark: "备注名",
       remarkTitle: "设置备注名",
       remarkHint: "为 {name} 设置备注",
-      remarkPlaceholder: "",
+      remarkPlaceholder: "例如：Alex / 联机好友",
       remarkClear: "清除备注",
       remarkSaved: "备注已保存",
       remarkCleared: "备注已清除",

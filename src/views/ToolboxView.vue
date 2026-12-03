@@ -58,6 +58,16 @@ const tools = computed(() => [
     coverPos: "50% 82%",
     beta: true,
   },
+  {
+    key: "wish",
+    title: t("toolbox.wishTitle"),
+    desc: t("toolbox.wishDesc"),
+    icon: IconEdit,
+    to: "/toolbox/wish",
+    cover: "linear-gradient(135deg, #efb35a, #b4632b)",
+    coverPos: "center",
+    beta: true,
+  },
 ]);
 
 </script>

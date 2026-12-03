@@ -13,12 +13,17 @@ use tauri::State;
 /// 清单生成服务（与翻译服务同址，独立于 qookix 账号体系但需要其令牌）
 const WISH_BASE: &str = "https://trans.zhayi.cc";
 
+// 说明：用户自带模型的调用完全在 wish_local.rs 里完成，本文件的请求体不带任何
+// 模型凭据。下面这些 `llm` 字段恒为 None，仅为兼容保留，不再有任何代码给它赋值。
+
 #[derive(Serialize)]
 struct WishReq<'a> {
     prompt: &'a str,
     mc: &'a str,
     loader: &'a str,
     limit: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    llm: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +42,10 @@ pub struct WishMod {
     pub required: bool,
     #[serde(default)]
     pub deps: Vec<String>,
+    /// 服务端编排角色：core / addon / theme / util / infra / optimize / dep。
+    /// 之前这个字段没声明，Serde 会把它丢掉，前端按角色分组永远拿不到数据。
+    #[serde(default)]
+    pub group: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +69,42 @@ pub struct WishPack {
     pub estimated: serde_json::Value,
 }
 
+/// 今天的生成额度用量（服务端 /pack/wish/quota 返回）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishQuota {
+    #[serde(default)]
+    pub used: i32,
+    #[serde(default)]
+    pub limit: i32,
+    /// 白名单账号不受次数限制，前端据此显示「不限」而不是「剩余 N 次」
+    #[serde(default)]
+    pub unlimited: bool,
+}
+
+/// 查询今天的生成额度。客户端进页面时调一次，每次生成完再调一次刷新显示。
+#[tauri::command]
+pub async fn wish_quota(state: State<'_, AppState>) -> Result<WishQuota, String> {
+    let token = api::current_access_token(&state)
+        .await
+        .map_err(|e| e.message)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("初始化请求失败: {e}"))?;
+    let resp = client
+        .get(format!("{WISH_BASE}/pack/wish/quota"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("查询额度失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("查询额度失败（HTTP {}）", resp.status().as_u16()));
+    }
+    resp.json::<WishQuota>()
+        .await
+        .map_err(|e| format!("解析额度失败: {e}"))
+}
+
 /// 服务端错误体：{"error":"daily_limit","message":"..."}，解析出来给用户看。
 #[derive(Deserialize)]
 struct WishErr {
@@ -73,6 +118,7 @@ pub async fn wish_generate(
     prompt: String,
     mc: String,
     loader: String,
+    session_id: Option<String>,
 ) -> Result<WishPack, String> {
     let prompt = prompt.trim();
     if prompt.is_empty() {
@@ -92,10 +138,21 @@ pub async fn wish_generate(
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| format!("初始化请求失败: {e}"))?;
-    let resp = client
+    let mut req = client
         .post(format!("{WISH_BASE}/pack/wish"))
-        .bearer_auth(token)
-        .json(&WishReq { prompt, mc: &mc, loader: &loader, limit: 45 })
+        .bearer_auth(token);
+    if let Some(sid) = session_id.as_ref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Wish-Session-Id", sid);
+    }
+    let resp = req
+        .json(&WishReq {
+            prompt,
+            mc: &mc,
+            loader: &loader,
+            limit: 45,
+            // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
+            llm: None,
+        })
         .send()
         .await
         .map_err(|e| format!("连接服务端失败: {e}"))?;
@@ -137,6 +194,8 @@ struct WishFixReq<'a> {
     loader: &'a str,
     crash: serde_json::Value,
     installed: Vec<WishFixMod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    llm: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +216,7 @@ pub async fn wish_fix(
     loader: String,
     crash: serde_json::Value,
     installed: Vec<WishFixMod>,
+    session_id: Option<String>,
 ) -> Result<WishFixResult, String> {
     let token = api::current_access_token(&state)
         .await
@@ -170,15 +230,21 @@ pub async fn wish_fix(
         .timeout(Duration::from_secs(90))
         .build()
         .map_err(|e| format!("初始化请求失败: {e}"))?;
-    let resp = client
+    let mut req = client
         .post(format!("{WISH_BASE}/pack/wish/fix"))
-        .bearer_auth(token)
+        .bearer_auth(token);
+    if let Some(sid) = session_id.as_ref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Wish-Session-Id", sid);
+    }
+    let resp = req
         .json(&WishFixReq {
             prompt: &prompt,
             mc: &mc,
             loader: &loader,
             crash,
             installed,
+            // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
+            llm: None,
         })
         .send()
         .await
@@ -204,6 +270,8 @@ struct WishRefineReq<'a> {
     loader: &'a str,
     mods: Vec<WishMod>,
     keywords: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    llm: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +286,7 @@ pub async fn wish_refine(
     prompt: String,
     instruction: String,
     pack: WishPack,
+    session_id: Option<String>,
 ) -> Result<WishRefineResult, String> {
     let token = api::current_access_token(&state)
         .await
@@ -230,9 +299,13 @@ pub async fn wish_refine(
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| format!("初始化请求失败: {e}"))?;
-    let resp = client
+    let mut req = client
         .post(format!("{WISH_BASE}/pack/wish/refine"))
-        .bearer_auth(token)
+        .bearer_auth(token);
+    if let Some(sid) = session_id.as_ref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Wish-Session-Id", sid);
+    }
+    let resp = req
         .json(&WishRefineReq {
             prompt: &prompt,
             instruction: &instruction,
@@ -241,6 +314,8 @@ pub async fn wish_refine(
             loader: &pack.loader,
             mods: pack.mods.clone(),
             keywords: pack.keywords.clone(),
+            // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
+            llm: None,
         })
         .send()
         .await
@@ -271,6 +346,8 @@ struct WishChatReq<'a> {
     pack: &'a WishPack,
     crash_summary: &'a str,
     history: Vec<WishChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    llm: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -286,6 +363,7 @@ pub async fn wish_chat(
     pack: WishPack,
     crash_summary: String,
     history: Vec<WishChatMessage>,
+    session_id: Option<String>,
 ) -> Result<String, String> {
     let token = api::current_access_token(&state)
         .await
@@ -298,14 +376,20 @@ pub async fn wish_chat(
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| format!("初始化请求失败: {e}"))?;
-    let resp = client
+    let mut req = client
         .post(format!("{WISH_BASE}/pack/wish/chat"))
-        .bearer_auth(token)
+        .bearer_auth(token);
+    if let Some(sid) = session_id.as_ref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Wish-Session-Id", sid);
+    }
+    let resp = req
         .json(&WishChatReq {
             question: &question,
             pack: &pack,
             crash_summary: &crash_summary,
             history,
+            // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
+            llm: None,
         })
         .send()
         .await
@@ -333,6 +417,8 @@ struct WishClarifyReq<'a> {
     notes: Vec<String>,
     asked: i32,
     max: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    llm: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -357,6 +443,7 @@ pub async fn wish_clarify(
     notes: Vec<String>,
     asked: i32,
     max_questions: i32,
+    session_id: Option<String>,
 ) -> Result<WishClarifyResp, String> {
     let token = api::current_access_token(&state)
         .await
@@ -369,9 +456,13 @@ pub async fn wish_clarify(
         .timeout(Duration::from_secs(90))
         .build()
         .map_err(|e| format!("初始化请求失败: {e}"))?;
-    let resp = client
+    let mut req = client
         .post(format!("{WISH_BASE}/pack/wish/clarify"))
-        .bearer_auth(token)
+        .bearer_auth(token);
+    if let Some(sid) = session_id.as_ref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Wish-Session-Id", sid);
+    }
+    let resp = req
         .json(&WishClarifyReq {
             prompt: &prompt,
             mc: &mc,
@@ -379,6 +470,8 @@ pub async fn wish_clarify(
             notes,
             asked,
             max: max_questions,
+            // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
+            llm: None,
         })
         .send()
         .await

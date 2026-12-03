@@ -12,6 +12,7 @@
 //! 报告生成前会做**脱敏**：系统用户名、账号 UUID、access token、服务器地址等。
 
 use crate::state::AppState;
+use crate::util::{human_bytes, now_secs};
 use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
@@ -57,6 +58,8 @@ pub fn redact(text: &str) -> (String, usize) {
             (r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<uuid>"),
             (r"(?i)(--accessToken[= ]+)(\S+)", "${1}<token>"),
             (r#"(?i)"(accessToken|msa_access_token|refresh_token)"\s*:\s*"[^"]*""#, r#""$1": "<token>""#),
+            // URL userinfo：http://user:password@host → http://user:<password>@host
+            (r#"(?i)(https?://)([^/@:\s]+):([^@\s]+)@"#, "${1}${2}:<password>@"),
         ]
         .into_iter()
         .map(|(pattern, replacement)| (regex::Regex::new(pattern).expect("fixed redaction regex"), replacement))
@@ -81,17 +84,20 @@ pub fn redact(text: &str) -> (String, usize) {
 // 采集
 // ---------------------------------------------------------------------------
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 /// 读取文件尾部 N 行（大日志只取尾部，避免报告膨胀）
 fn tail_lines(path: &Path, n: usize) -> Option<String> {
+    // 只读末尾固定字节预算，别把 GB 级日志整个载入内存。
+    // 每行按 512 字节估，另留余量；取的字节越多只会让尾部更完整，不影响计数。
+    const MAX_TAIL_BYTES: u64 = 512 * 1024;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let skip = len.saturating_sub(MAX_TAIL_BYTES);
+    file.seek(SeekFrom::Start(skip)).ok()?;
+    let mut buf = Vec::with_capacity((len - skip) as usize + 1);
+    file.read_to_end(&mut buf).ok()?;
     // read_to_string 会在 GBK 日志上直接失败（老版本 MC），这里按字节读再解码
-    let content = crate::util::decode_text(&std::fs::read(path).ok()?);
+    let content = crate::util::decode_text(&buf);
     let lines: Vec<&str> = content.lines().collect();
     let start = lines.len().saturating_sub(n);
     let tail = lines[start..].join("\n");
@@ -102,17 +108,6 @@ fn tail_lines(path: &Path, n: usize) -> Option<String> {
     }
     out.push_str(&tail);
     Some(out)
-}
-
-fn human_bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    format!("{:.1} {}", v, UNITS[i])
 }
 
 /// 系统信息（OS / 内存 / 磁盘）
@@ -830,6 +825,10 @@ mod tests {
         assert!(!out.contains("eyJhbGciOi.payload.sig"), "token 未脱敏: {out}");
         assert!(!out.contains("secret-value"));
         assert!(!out.contains("ZhaYi"));
+
+        let (with_proxy, _) = redact("代理: http://alice:s3cret@proxy.example.com:8080");
+        assert!(!with_proxy.contains("s3cret"), "代理密码未脱敏: {with_proxy}");
+        assert!(with_proxy.contains("alice:<password>"));
     }
 
     #[test]
@@ -866,7 +865,7 @@ mod tests {
 
     #[test]
     fn human_bytes_formats() {
-        assert_eq!(human_bytes(512), "512.0 B");
+        assert_eq!(human_bytes(512), "512 B");
         assert_eq!(human_bytes(1024), "1.0 KB");
         assert_eq!(human_bytes(1536 * 1024), "1.5 MB");
     }
@@ -885,6 +884,7 @@ mod tests {
             ms_flow: Arc::new(Mutex::new(None)),
             shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
             ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+            ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
             java_cache: Mutex::new(None),
             terracotta: Mutex::new(None),
             pending_update: Mutex::new(crate::updater::UpdateCache::default()),

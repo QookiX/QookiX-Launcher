@@ -448,7 +448,7 @@ pub async fn yggdrasil_oauth_add_account(
     app_state: tauri::State<'_, AppState>,
     profile_id: String,
     authorization_id: String,
-) -> Result<Account, String> {
+) -> Result<serde_json::Value, String> {
     let profile_id = profile_id.trim().to_string();
     if profile_id.is_empty() {
         return Err("缺少角色信息".into());
@@ -524,7 +524,7 @@ pub async fn yggdrasil_oauth_add_account(
     pending.profile_selection(&authorization_id, &profile_id)?;
     crate::accounts::save_account(app_state.inner(), &account)?;
     pending.selection = None;
-    Ok(account)
+    Ok(account.public_value())
 }
 
 #[cfg(test)]

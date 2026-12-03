@@ -89,6 +89,7 @@ pub async fn nbt_save_world(
     world: String,
     patch: Json,
 ) -> Result<Json, String> {
+    let _lease = state.jobs.reserve_game_files(&instance_id)?;
     ensure_not_running(&state, &instance_id)?;
     let dir = nbt::resolve_world(&state, &instance_id, &world)?;
     nbt::check_editable(&dir)?;
@@ -424,6 +425,7 @@ pub async fn nbt_save_player(
     patch: Json,
 ) -> Result<Json, String> {
     nbt::player::validate_player_id(&uuid)?;
+    let _lease = state.jobs.reserve_game_files(&instance_id)?;
     ensure_not_running(&state, &instance_id)?;
     let dir = nbt::resolve_world(&state, &instance_id, &world)?;
     nbt::check_editable(&dir)?;
@@ -455,6 +457,7 @@ pub async fn nbt_save_item(
     item: Json,
 ) -> Result<Json, String> {
     nbt::player::validate_player_id(&uuid)?;
+    let _lease = state.jobs.reserve_game_files(&instance_id)?;
     ensure_not_running(&state, &instance_id)?;
     let dir = nbt::resolve_world(&state, &instance_id, &world)?;
     nbt::check_editable(&dir)?;
@@ -473,6 +476,7 @@ pub async fn nbt_set_node(
     value: Json,
     node_type: String,
 ) -> Result<Json, String> {
+    let _lease = state.jobs.reserve_game_files(&instance_id)?;
     ensure_not_running(&state, &instance_id)?;
     let dir = nbt::resolve_world(&state, &instance_id, &world)?;
     nbt::check_editable(&dir)?;
@@ -489,6 +493,7 @@ pub async fn nbt_delete_node(
     world: String,
     path: Vec<String>,
 ) -> Result<Json, String> {
+    let _lease = state.jobs.reserve_game_files(&instance_id)?;
     ensure_not_running(&state, &instance_id)?;
     let dir = nbt::resolve_world(&state, &instance_id, &world)?;
     nbt::check_editable(&dir)?;

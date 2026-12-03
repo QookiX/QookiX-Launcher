@@ -72,7 +72,11 @@ function loadStored(): FavoriteItem[] {
 }
 
 function persist(items: FavoriteItem[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    /* 配额满 / 隐私模式下写盘失败：内存态仍然保留，不影响本次会话 */
+  }
 }
 
 /** 云同步：云端条目的最小校验（手改过 / 老版本都可能缺字段） */

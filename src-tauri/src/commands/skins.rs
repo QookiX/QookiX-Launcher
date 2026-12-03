@@ -94,7 +94,14 @@ pub fn list_skins(state: State<AppState>) -> Result<Vec<SkinEntry>, String> {
 pub fn read_skin_data_url(state: State<AppState>, filename: String) -> Result<String, String> {
     let is_abs = std::path::Path::new(&filename).is_absolute();
     let path = if is_abs {
-        std::path::PathBuf::from(&filename)
+        // 绝对路径来自原生文件选择器：只接受 PNG 文件，别让命令变成任意文件读取器
+        let p = std::path::PathBuf::from(&filename);
+        if !p.is_file()
+            || p.extension().and_then(|e| e.to_str()) != Some("png")
+        {
+            return Err("只能选择 PNG 图片".into());
+        }
+        p
     } else {
         if !crate::fsutil::is_safe_filename(&filename) {
             return Err("非法文件名".into());
@@ -188,7 +195,14 @@ pub async fn fetch_player_skin(state: State<'_, AppState>, username: String) -> 
     if trimmed.is_empty() {
         return Err("玩家名不能为空".into());
     }
-    let profile_url = format!("https://api.mojang.com/users/profiles/minecraft/{}", trimmed);
+    // MC 用户名最长 16 字符；URL 编码避免特殊字符拼进请求路径
+    if trimmed.chars().count() > 16 {
+        return Err("玩家名过长".into());
+    }
+    let profile_url = format!(
+        "https://api.mojang.com/users/profiles/minecraft/{}",
+        crate::modrinth::urlencode(trimmed)
+    );
     let profile: serde_json::Value = state
         .client
         .get(&profile_url)
@@ -296,9 +310,14 @@ pub async fn fetch_player_capes(
         .await
         .map_err(|e| format!("获取披风列表失败: {e}"))?;
     if !resp.status().is_success() {
+        // 不把外部服务的错误 body 拼进返回：可能含敏感信息或超长 HTML，
+        // 前端也只展示一行提示。消费掉 body 以完整释放连接。
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(format!("获取披风列表失败 (HTTP {status}): {body}"));
+        let _ = resp.text().await;
+        return Err(crate::error_code::tagged(
+            "cape.fetchFailed",
+            format!("获取披风列表失败 (HTTP {status})"),
+        ));
     }
     let json: serde_json::Value = resp
         .json()

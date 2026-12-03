@@ -373,11 +373,9 @@ fn probe_arch(path: &Path, deadline: Instant) -> String {
             }
         }
     }
-    if cfg!(target_arch = "aarch64") {
-        "aarch64".into()
-    } else {
-        "x86_64".into()
-    }
+    // 探测失败不要猜成启动器架构：Windows x86_64 上的 32 位 java.exe 会被
+    // 误标成 x86_64，导致用户以为兼容其实不兼容。未知就如实标 unknown。
+    "unknown".into()
 }
 
 /// Read Java install paths from the Windows registry.

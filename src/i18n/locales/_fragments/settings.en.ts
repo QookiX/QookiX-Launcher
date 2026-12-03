@@ -163,7 +163,7 @@ export default {
     proxyDirect: "Direct connection, no proxy.",
     proxyCustom:
       "Custom proxy. Used to bypass CDN download failures (404/connection failed). Requires launcher restart to take effect.",
-    translate: "Description translation",
+    translate: "Translation & AI models",
     translateDefault: "Built-in service",
     translateCustom: "Custom API (OpenAI compatible)",
     translateBaidu: "Baidu Translate web (opens browser)",
@@ -173,7 +173,7 @@ export default {
     translateMissingFields: "Please fill in API base, API Key and model name first",
     translateOk: "Connection successful, translation service is available",
     translateCustomHint:
-      "Uses an OpenAI-compatible /chat/completions endpoint; your own AI performs the translation, with no built-in quota consumed. The two services have independent translation caches; \"Translation issue\" feedback is only supported for the built-in service.",
+      "Uses an OpenAI-compatible /chat/completions endpoint; your own AI performs the translation, with no built-in quota consumed. The same endpoint and key are also used by \"Custom Modpack → generate locally\", so you only fill them once. The two services have independent translation caches; \"Translation issue\" feedback is only supported for the built-in service.",
     translateBaiduHint:
       "Clicking a content card opens the Baidu Translate web page in the system browser (with the English description auto-filled); you view the result on the page yourself. No local translation records are produced and no service quota is consumed.",
     translateDefaultHint:
@@ -249,6 +249,16 @@ export default {
     clearPartial: "Freed {size}. Cache entries left in place: {details}",
     javaDownloadInUse: "Java download cache is in use",
     clearFailed: "Failed to clear cache: {error}",
+    cat: {
+      instances: "Game instances",
+      servers: "Server instances",
+      libraries: "Libraries",
+      assets: "Assets",
+      versions: "Versions",
+      runtime: "Java runtime",
+      logs: "Logs",
+      cache: "Cache",
+    },
   },
   about: {
     slogan: "A modern, clean, ad-free Minecraft launcher",

@@ -489,13 +489,13 @@ pub async fn test_translate_api(
     model: String,
 ) -> Result<(), String> {
     let key = if key.trim().is_empty() {
-        state
-            .settings
-            .read()
-            .unwrap()
-            .translate_api_key
-            .clone()
-            .unwrap_or_default()
+        // 空 key 表示复用已保存的密钥：此时 base 必须与设置中一致，
+        // 否则前端可传入任意 base，让后端带着用户密钥请求攻击者服务器。
+        let settings = state.settings();
+        if base.trim().trim_end_matches('/') != settings.translate_api_base.trim_end_matches('/') {
+            return Err("使用已保存的翻译密钥时，接口地址必须与设置中一致".into());
+        }
+        settings.translate_api_key.clone().unwrap_or_default()
     } else {
         key
     };
@@ -896,6 +896,7 @@ pub async fn extract_game_icons(
     let mut client_jar: Option<std::path::PathBuf> = None;
 
     if let Some(id) = &instance_id {
+        crate::fsutil::validate_id(id, "版本")?;
         let jar = versions_dir.join(id).join(format!("{}.jar", id));
         if jar.exists() {
             client_jar = Some(jar);
@@ -966,6 +967,12 @@ pub fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }
 
+/// 内容快照命令的公共输入校验：实例 ID 与内容类型都参与路径拼接。
+fn validate_snapshot_args(instance_id: &str, kind: &str) -> Result<(), String> {
+    crate::instances::validate_instance_id(instance_id)?;
+    crate::fsutil::validate_id(kind, "内容类型")
+}
+
 #[tauri::command]
 pub async fn create_content_snapshot(
     state: State<'_, AppState>,
@@ -973,8 +980,7 @@ pub async fn create_content_snapshot(
     kind: String,
     filenames: Vec<String>,
 ) -> Result<crate::content_snapshot::ContentSnapshotMeta, String> {
-    let app_root = state.root.clone();
-    let _ = app_root;
+    validate_snapshot_args(&instance_id, &kind)?;
     crate::content_snapshot::create_snapshot(&state, &instance_id, &kind, filenames)
 }
 
@@ -984,6 +990,7 @@ pub async fn list_content_snapshots(
     instance_id: String,
     kind: String,
 ) -> Result<Vec<crate::content_snapshot::ContentSnapshotMeta>, String> {
+    validate_snapshot_args(&instance_id, &kind)?;
     crate::content_snapshot::list_snapshots(&state, &instance_id, &kind)
 }
 
@@ -994,6 +1001,7 @@ pub async fn rollback_content_snapshot(
     kind: String,
     snapshot_id: String,
 ) -> Result<crate::content_snapshot::RollbackResult, String> {
+    validate_snapshot_args(&instance_id, &kind)?;
     crate::content_snapshot::rollback_snapshot(&state, &instance_id, &kind, &snapshot_id)
 }
 
@@ -1004,6 +1012,7 @@ pub async fn delete_content_snapshot(
     kind: String,
     snapshot_id: String,
 ) -> Result<(), String> {
+    validate_snapshot_args(&instance_id, &kind)?;
     crate::content_snapshot::delete_snapshot(&state, &instance_id, &kind, &snapshot_id)
 }
 

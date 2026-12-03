@@ -8,6 +8,7 @@ import { useI18n } from "vue-i18n";
 import { NButton, NModal, useDialog, useMessage } from "naive-ui";
 import { api } from "../../api";
 import { fmtDate, fmtSize } from "../../utils/format";
+import { createLatestRequest } from "../../composables/latestRequest";
 import type { NbtBackupInfo } from "../../types";
 import { IconRefresh, IconTrash } from "../icons";
 
@@ -44,17 +45,25 @@ const groups = computed(() => {
   }));
 });
 
+const backupRequest = createLatestRequest();
 async function load() {
-  if (!props.world) return;
+  if (!props.world) {
+    backupRequest.invalidate();
+    return;
+  }
+  const isLatest = backupRequest.start();
   loading.value = true;
   try {
     const r = await api.nbtListBackups(props.instanceId, props.world);
+    if (!isLatest()) return;
     backups.value = r.backups;
   } catch (e) {
-    message.error(String(e));
-    backups.value = [];
+    if (isLatest()) {
+      message.error(String(e));
+      backups.value = [];
+    }
   } finally {
-    loading.value = false;
+    if (isLatest()) loading.value = false;
   }
 }
 
@@ -102,8 +111,8 @@ function remove(item: NbtBackupInfo) {
 }
 
 watch(
-  () => props.show,
-  (v) => {
+  () => [props.show, props.world] as const,
+  ([v]) => {
     if (v) load();
   }
 );

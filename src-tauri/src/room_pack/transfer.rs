@@ -7,7 +7,7 @@
 //! 客户端按块追加到临时文件，断了可以从已有长度继续。
 
 use std::collections::HashMap;
-use std::io::{Read, SeekFrom};
+use std::io::SeekFrom;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -349,22 +349,7 @@ fn validate_slice_headers(
 }
 
 fn sha1_of(path: &Path) -> Result<String, String> {
-    use sha1::{Digest, Sha1};
-    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hasher = Sha1::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    crate::util::file_sha1(path).ok_or_else(|| format!("无法计算 SHA1: {}", path.display()))
 }
 
 #[cfg(test)]

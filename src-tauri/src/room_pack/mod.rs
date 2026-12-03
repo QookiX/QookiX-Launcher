@@ -13,7 +13,6 @@ pub mod transfer;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager, State};
 
@@ -103,27 +102,8 @@ struct CachedFile {
     sha1: String,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
 fn sha1_file(path: &Path) -> Option<String> {
-    use sha1::{Digest, Sha1};
-    let mut f = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha1::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Some(hex(&hasher.finalize()))
+    crate::util::file_sha1(path)
 }
 
 fn mtime_secs(meta: &std::fs::Metadata) -> u64 {

@@ -16,6 +16,7 @@ export default {
   openFailed: "打开失败：{error}",
   fillServerUrl: "请填写皮肤站地址",
   selectProfile: "请选择一个角色",
+  sessionExpired: "登录会话已失效，请重新登录",
   // ---- LittleSkin OAuth2（Yggdrasil Connect） ----
   oauthOr: "或",
   oauthLogin: "OAuth2 登录",

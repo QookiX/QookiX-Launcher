@@ -76,14 +76,23 @@ export const useServersStore = defineStore("servers", {
     },
     async start(id: string): Promise<number> {
       const { pid } = await api.startHostedServer(id);
-      this.setRunning(id, await api.isHostedServerRunning(id));
+      // 状态查询失败不该让「已成功启动」的调用整体失败
+      try {
+        this.setRunning(id, await api.isHostedServerRunning(id));
+      } catch {
+        this.setRunning(id, true);
+      }
       const idx = this.servers.findIndex((s) => s.id === id);
       if (idx >= 0) this.servers[idx] = { ...this.servers[idx], last_started: Date.now() };
       return pid;
     },
     async stop(id: string) {
       await api.stopHostedServer(id);
-      this.setRunning(id, await api.isHostedServerRunning(id));
+      try {
+        this.setRunning(id, await api.isHostedServerRunning(id));
+      } catch {
+        this.setRunning(id, false);
+      }
     },
     setRunning(id: string, running: boolean) {
       this.runningIds = { ...this.runningIds, [id]: running };

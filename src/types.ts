@@ -724,6 +724,7 @@ export interface ExportItem {
   label: string;
   size: number;
   hint?: string | null;
+  badges?: string[];
 }
 
 /** 实例导出预览：一组勾选项 */
@@ -851,12 +852,24 @@ export interface MissingDependency {
   disabledFile: string | null;
 }
 
+export interface VersionMismatch {
+  modId: string;
+  /** 当前装的版本 */
+  have: string;
+  /** 依赖方声明的 versionRange 原文 */
+  requirement: string;
+  /** 声明这条约束的文件名 */
+  requiredBy: string;
+}
+
 export interface DependencyReport {
   instanceId: string;
   checkedMods: number;
   unreadable: number;
   missing: MissingDependency[];
   duplicates: { modId: string; files: string[] }[];
+  /** 模组装了但版本不在依赖方要求的范围内（启动会崩在 mixin/NoSuchMethod） */
+  versionMismatch: VersionMismatch[];
 }
 
 export interface ResolvedMissingMod {

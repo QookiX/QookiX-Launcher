@@ -5,6 +5,7 @@ export default {
   start: "启动",
   stop: "停止",
   folder: "目录",
+  memoryRangeInvalid: "最小内存不能大于最大内存",
   tab: {
     logs: "日志",
     settings: "设置",

@@ -8,6 +8,8 @@ export default {
   deleted: "已删除",
   copied: "已复制",
   copyFailed: "复制失败",
+  solutionHeading: "处理办法",
+  reasonHeading: "判断依据 ·",
   scanning: "正在扫描崩溃报告…",
   empty: "暂无崩溃报告",
   emptyHint: "游戏正常退出时不会生成崩溃报告。",

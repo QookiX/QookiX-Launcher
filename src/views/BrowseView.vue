@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { staggeredCardDelay } from "../composables/staggeredCardDelay";
+import { createLatestRequest } from "../composables/latestRequest";
 import UiStatus from "../components/UiStatus.vue";
 import { vSegmented } from "../composables/vSegmented";
 import {
@@ -409,21 +410,26 @@ function loaderLabel(v: string) {
   return loaderOptions.value.find((o) => o.value === v)?.label ?? v;
 }
 
+const cfCategoriesRequest = createLatestRequest();
 async function loadCfCategories() {
   if (provider.value !== "curseforge") return;
-  const cacheKey = `cf-cats:${type.value}`;
+  const currentType = type.value;
+  const isLatest = cfCategoriesRequest.start();
+  const cacheKey = `cf-cats:${currentType}`;
   const cached = cacheGet<{ id: number; name: string }[]>(cacheKey)
     ?? cacheGetPersistent<{ id: number; name: string }[]>(cacheKey);
   if (cached) {
-    cfCategories.value = cached;
+    if (isLatest()) cfCategories.value = cached;
     return;
   }
   try {
-    cfCategories.value = (await api.curseforgeCategories(type.value)).categories;
-    cacheSet(cacheKey, cfCategories.value, 10 * 60 * 1000);
-    cacheSetPersistent(cacheKey, cfCategories.value, 24 * 60 * 60 * 1000);
+    const categories = (await api.curseforgeCategories(currentType)).categories;
+    if (!isLatest()) return;
+    cfCategories.value = categories;
+    cacheSet(cacheKey, categories, 10 * 60 * 1000);
+    cacheSetPersistent(cacheKey, categories, 24 * 60 * 60 * 1000);
   } catch {
-    cfCategories.value = [];
+    if (isLatest()) cfCategories.value = [];
   }
 }
 

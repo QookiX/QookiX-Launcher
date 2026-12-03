@@ -1,0 +1,15 @@
+export default {
+  homeReadFailed: "读取主页布局失败",
+  homeSaveFailed: "保存主页布局失败",
+  homeResetFailed: "恢复默认主页布局失败",
+  accountMsClientIdMissing: "未配置 Microsoft Client ID，请在设置中填写或用 MS_CLIENT_ID 环境变量重新构建",
+  accountOfflineNameEmpty: "用户名不能为空",
+  accountOfflineNameTooLong: "用户名不能超过 16 个字符",
+  accountOfflineUuidInvalid: "自定义 UUID 格式无效，请输入合法的 UUID",
+  yggApiUrlEmpty: "请填写皮肤站 API 地址",
+  yggCredentialsRequired: "请填写账号和密码",
+  yggNoCharacter: "该账号下没有可用角色",
+  yggRefreshFailed: "刷新令牌失败，请重新登录皮肤站",
+  yggSessionExpired: "皮肤站登录状态已失效，请重新登录该账号后再启动",
+  capeFetchFailed: "获取披风列表失败",
+};

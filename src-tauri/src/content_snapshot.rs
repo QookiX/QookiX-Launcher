@@ -231,6 +231,13 @@ pub fn rollback_snapshot(
 
     let files_dir = snap_dir.join("files");
     for entry in &manifest.entries {
+        // 清单是磁盘上的 JSON，可能被篡改：所有参与路径拼接的字段都必须先校验。
+        if !crate::fsutil::is_safe_filename(&entry.backed_up_file)
+            || !crate::fsutil::is_safe_filename(&entry.disk_filename)
+            || !crate::fsutil::is_safe_filename(&entry.record.filename)
+        {
+            return Err("快照清单包含非法文件名".into());
+        }
         if !files_dir.join(&entry.backed_up_file).is_file() {
             return Err(format!("快照文件缺失: {}", entry.backed_up_file));
         }

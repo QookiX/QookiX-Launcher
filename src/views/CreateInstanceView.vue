@@ -8,6 +8,7 @@ import { NButton, NSelect, NInput, NModal, useMessage } from "naive-ui";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTauriListenerScope } from "../composables/tauriListeners";
+import { createLatestRequest } from "../composables/latestRequest";
 import { api } from "../api";
 import { useInstancesStore } from "../stores/instances";
 import AppIcon from "../components/AppIcon.vue";
@@ -69,9 +70,11 @@ const filteredVersions = computed(() => {
   });
 });
 
+const loaderRequest = createLatestRequest();
 watch([mcVersion, loader], async ([mc, ld]) => {
   // importmc mode auto-detects the loader per version; nothing to fetch here
   if (mode.value === "importmc") return;
+  const isLatest = loaderRequest.start();
   loaderVersion.value = null;
   if (!mc || ld === "vanilla") {
     loaderVersions.value = [];
@@ -79,11 +82,13 @@ watch([mcVersion, loader], async ([mc, ld]) => {
   }
   loadingLoader.value = true;
   try {
-    loaderVersions.value = await api.getLoaderVersions(ld, mc);
+    const versions = await api.getLoaderVersions(ld, mc);
+    if (!isLatest()) return;
+    loaderVersions.value = versions;
   } catch {
-    loaderVersions.value = [];
+    if (isLatest()) loaderVersions.value = [];
   } finally {
-    loadingLoader.value = false;
+    if (isLatest()) loadingLoader.value = false;
   }
 });
 

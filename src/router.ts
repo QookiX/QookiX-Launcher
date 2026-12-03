@@ -23,6 +23,7 @@ const router = createRouter({
     { path: "/toolbox/resourcepack", name: "toolbox-resourcepack", component: () => import("./views/ResourcePackPreviewView.vue"), meta: { navSection: "toolbox", detail: true, titleKey: "page.resourcePackPreview", icon: "tool" } },
     { path: "/toolbox/shimu", name: "toolbox-shimu", component: () => import("./views/ShimuLibraryView.vue"), meta: { navSection: "toolbox", detail: true, titleKey: "shimu.libraryTitle", icon: "tool" } },
     { path: "/toolbox/nbt", name: "toolbox-nbt", component: () => import("./views/NBTEditorView.vue"), meta: { navSection: "toolbox", detail: true, titleKey: "nbt.nbtTitle", icon: "tool" } },
+    { path: "/toolbox/wish", name: "toolbox-wish", component: () => import("./views/WishPackView.vue"), meta: { navSection: "toolbox", detail: true, titleKey: "toolbox.wishTitle", icon: "tool" } },
     { path: "/timemachine", name: "timemachine", component: () => import("./views/TimeMachineView.vue"), meta: { navSection: "timemachine", titleKey: "nav.timemachine", icon: "clock" } },
     { path: "/skins", name: "skins", component: () => import("./views/SkinView.vue"), meta: { navSection: "skins", titleKey: "nav.skins", icon: "user" } },
     // 下载中心已改为右抽屉（无独立页面）：旧地址 /downloads 重定向首页并打开抽屉

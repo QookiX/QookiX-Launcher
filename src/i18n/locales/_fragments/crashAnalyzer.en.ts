@@ -8,6 +8,8 @@ export default {
   deleted: "Deleted",
   copied: "Copied",
   copyFailed: "Copy failed",
+  solutionHeading: "Solution",
+  reasonHeading: "Reasoning ·",
   scanning: "Scanning crash reports…",
   empty: "No crash reports",
   emptyHint: "Crash reports are not generated when the game exits normally.",

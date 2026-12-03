@@ -52,6 +52,9 @@ pub use options::*;
 /// 命令本身不做权限判断：浏览器原生快捷键已被禁用，调用与否由前端开关决定。
 #[tauri::command]
 pub fn open_devtools(app: tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Err("开发者工具仅在开发构建可用".into());
+    }
     let win = app
         .get_webview_window("main")
         .ok_or_else(|| "找不到主窗口".to_string())?;

@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { highlight, langLabel } from "../utils/highlight";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 
 const props = defineProps<{
   modelValue: string;
@@ -34,6 +34,12 @@ const ext = computed(() => {
 });
 
 const lines = computed(() => props.modelValue.split("\n"));
+
+/** 语言标签：LANG_LABEL 里的中文项改用 i18n key，其余（JSON/YAML 等专名）原样显示 */
+const displayedLang = computed(() => {
+  const label = langLabel(ext.value);
+  return label.startsWith("codeEditor.lang.") && te(label) ? t(label) : label;
+});
 
 const highlighted = computed(() => highlight(props.modelValue));
 
@@ -246,7 +252,7 @@ onMounted(() => {
     </div>
 
     <div class="ed-status">
-      <span class="ed-lang">{{ langLabel(ext) }}</span>
+      <span class="ed-lang">{{ displayedLang }}</span>
       <span>{{ t("codeEditor.statusLineCol", { line: cursorLine, col: cursorCol }) }}</span>
       <span>{{ t("codeEditor.statusLines", { count: lines.length }) }}</span>
       <span class="ed-tip">{{ t("codeEditor.statusTip") }}</span>

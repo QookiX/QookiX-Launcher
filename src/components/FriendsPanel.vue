@@ -4,7 +4,7 @@
  *
  * 只做展示与调用，轮询由 Rust 后台推送事件（`qookix://friends`）。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { NInput, NModal, useDialog, useMessage } from "naive-ui";
 import { api } from "../api";
@@ -90,6 +90,10 @@ async function runSearch() {
 watch(q, () => {
   if (debounce) clearTimeout(debounce);
   debounce = setTimeout(() => void runSearch(), 300);
+});
+
+onBeforeUnmount(() => {
+  if (debounce) clearTimeout(debounce);
 });
 
 async function addFriend(hit: QookixSearchHit) {

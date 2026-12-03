@@ -12,6 +12,7 @@ import { type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
 import { useMessage } from "naive-ui";
+import { copyText } from "../utils/clipboard";
 import type { LanSyncState } from "../types";
 
 const { listen } = useTauriListenerScope();
@@ -71,7 +72,9 @@ const activeEta = computed(() => {
   const a = active.value;
   if (!a || a.bytesTotal <= 0 || a.bytesDone >= a.bytesTotal || speedBps.value <= 0) return "";
   const s = Math.max(1, Math.round((a.bytesTotal - a.bytesDone) / speedBps.value));
-  return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
+  return s >= 60
+    ? `${t("format.durationMinutes", { n: Math.floor(s / 60) })} ${t("format.durationSeconds", { n: s % 60 })}`
+    : t("format.durationSeconds", { n: s });
 });
 
 function phaseText(p: Transfer): string {
@@ -171,12 +174,9 @@ async function pickIp(ip: string) {
   }
 }
 
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
+async function copyAndToast(text: string) {
+  if (await copyText(text)) {
     message.success(t("settings.lanSync.copied"));
-  } catch {
-    /* ignore */
   }
 }
 
@@ -264,10 +264,10 @@ onUnmounted(() => {
             <span class="ls-label">{{ t("settings.lanSync.serverAddr") }}</span>
             <div class="ls-addr-row">
               <code class="ls-code">{{ state.ip }}:{{ state.port }}</code>
-              <button class="ls-link" @click="copyText(`${state.ip}:${state.port}`)">
+              <button class="ls-link" @click="copyAndToast(`${state.ip}:${state.port}`)">
                 {{ t("settings.lanSync.copyAddr") }}
               </button>
-              <button class="ls-link" @click="copyText(state.qrUrl)">
+              <button class="ls-link" @click="copyAndToast(state.qrUrl)">
                 {{ t("settings.lanSync.copyLink") }}
               </button>
             </div>

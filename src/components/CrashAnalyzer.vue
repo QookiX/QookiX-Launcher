@@ -711,11 +711,14 @@ async function submitAIFeedback(helpful: boolean, reason: string, detail: string
                 <span>{{ c.confidence }}%</span>
               </div>
               <div v-if="c.next_steps.length" class="crash-ai-steps-wrap">
+                <span class="crash-ai-block-label">{{ t("crashAnalyzer.solutionHeading") }}</span>
                 <ul class="crash-ai-steps">
                   <li v-for="(s, j) in c.next_steps" :key="j">{{ s }}</li>
                 </ul>
               </div>
-              <p v-if="c.evidence" class="crash-ai-evidence">{{ c.evidence }}</p>
+              <p v-if="c.evidence" class="crash-ai-evidence">
+                <span class="crash-ai-block-label">{{ t("crashAnalyzer.reasonHeading") }}</span>{{ c.evidence }}
+              </p>
             </div>
             <div v-if="aiResult.result.need_more_info.length" class="crash-ai-need">
               <div class="crash-section-label">{{ t("crashAnalyzer.aiNeedMore") }}</div>
@@ -1316,23 +1319,17 @@ async function submitAIFeedback(helpful: boolean, reason: string, detail: string
   flex-direction: column;
   gap: 4px;
 }
-.crash-ai-steps-wrap::before {
-  content: "处理办法";
+.crash-ai-block-label {
   font-size: var(--fs-2xs);
   font-weight: 700;
   color: var(--text-3);
+  margin-right: 4px;
 }
 .crash-ai-evidence {
   margin: 0;
   font-size: var(--fs-sm);
   color: var(--text-2);
   line-height: 1.6;
-}
-.crash-ai-evidence::before {
-  content: "判断依据 · ";
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  color: var(--text-3);
 }
 .crash-ai-steps {
   margin: 0;

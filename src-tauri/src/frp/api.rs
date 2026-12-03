@@ -265,17 +265,29 @@ struct TunnelList {
 }
 
 pub async fn list_tunnels(token: &str) -> Result<Vec<Tunnel>, String> {
-    let resp = client()
-        .get(format!("{BASE}/proxy/list.php?page=1&pageSize=100"))
-        .bearer_auth(token)
-        .header("User-Agent", "QookiX-Launcher/1.0.0 (windows)")
-        .send()
-        .await
-        .map_err(|e| format!("请求面板失败: {e}"))?;
-    let status = resp.status().as_u16();
-    let body = resp.text().await.map_err(|e| e.to_string())?;
-    let list: TunnelList = unwrap_data(status, &body)?;
-    Ok(list.tunnels)
+    // 逐页拉取直到空页，不再固定 page=1 静默丢掉第 101 条以后的隧道。
+    // 最多 50 页（5000 条）防御异常接口导致无限循环。
+    const PAGE_SIZE: usize = 100;
+    const MAX_PAGES: usize = 50;
+    let mut out = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let resp = client()
+            .get(format!("{BASE}/proxy/list.php?page={page}&pageSize={PAGE_SIZE}"))
+            .bearer_auth(token)
+            .header("User-Agent", "QookiX-Launcher/1.0.0 (windows)")
+            .send()
+            .await
+            .map_err(|e| format!("请求面板失败: {e}"))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.map_err(|e| e.to_string())?;
+        let list: TunnelList = unwrap_data(status, &body)?;
+        let count = list.tunnels.len();
+        out.extend(list.tunnels);
+        if count < PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Deserialize)]

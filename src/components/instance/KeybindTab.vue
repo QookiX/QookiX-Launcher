@@ -266,14 +266,14 @@ const NUMPAD: BoardKey[] = [
 ];
 
 /** 鼠标键（攻击 / 使用默认就在鼠标上） */
-const MOUSE_KEYS: BoardKey[] = [
-  k("mouse.left", "左键", 1, { mc: "key.mouse.left" }),
-  k("mouse.middle", "中键", 1, { mc: "key.mouse.middle" }),
-  k("mouse.right", "右键", 1, { mc: "key.mouse.right" }),
-  k("mouse.4", "侧4", 1, { mc: "key.mouse.4" }),
-  k("mouse.5", "侧5", 1, { mc: "key.mouse.5" }),
-  k("mouse.6", "侧6", 1, { mc: "key.mouse.6" }),
-];
+const MOUSE_KEYS = computed<BoardKey[]>(() => [
+  k("mouse.left", t("keybind.mouseLeft"), 1, { mc: "key.mouse.left" }),
+  k("mouse.middle", t("keybind.mouseMiddle"), 1, { mc: "key.mouse.middle" }),
+  k("mouse.right", t("keybind.mouseRight"), 1, { mc: "key.mouse.right" }),
+  k("mouse.4", t("keybind.mouse4"), 1, { mc: "key.mouse.4" }),
+  k("mouse.5", t("keybind.mouse5"), 1, { mc: "key.mouse.5" }),
+  k("mouse.6", t("keybind.mouse6"), 1, { mc: "key.mouse.6" }),
+]);
 
 /** 键帽对应的 MC 按键码 */
 function mcOf(key: BoardKey): string | null {
@@ -424,15 +424,15 @@ const cards = computed<ModCard[]>(() => {
   for (const r of rows.value) {
     let card = out.get(r.owner);
     if (!card) {
-      let title = "Minecraft 原版";
+      let title = t("keybind.vanilla");
       let subtitle = "vanilla";
       if (r.owner.startsWith("mod:")) {
         const id = r.owner.slice(4);
         title = modTitle(id);
         subtitle = modSubtitle(id);
       } else if (r.owner === "other") {
-        title = "未归类按键";
-        subtitle = "无法判断所属模组（可能是模组未按规范命名）";
+        title = t("keybind.uncategorized");
+        subtitle = t("keybind.unknownModHint");
       }
       card = { key: r.owner, title, subtitle, rows: [] };
       out.set(r.owner, card);
@@ -449,7 +449,7 @@ const cards = computed<ModCard[]>(() => {
 const selectedMod = ref<string | null>(null);
 const modOptions = computed(() =>
   cards.value.map((c) => ({
-    label: `${c.title}（${c.rows.length}）`,
+    label: t("keybind.modCount", { name: c.title, n: c.rows.length }),
     value: c.key,
   })),
 );
@@ -642,9 +642,9 @@ const selectedGroups = computed(() => {
     const id = owner.startsWith("mod:") ? owner.slice(4) : owner;
     const title =
       owner === "vanilla"
-        ? "Minecraft 原版"
+        ? t("keybind.vanilla")
         : owner === "other"
-          ? "未归类按键"
+          ? t("keybind.uncategorized")
           : modTitle(id);
     const key = `${owner}|${title}`;
     const g = map.get(key) ?? { title, actions: [] };
@@ -832,7 +832,7 @@ async function save() {
       <!-- 鼠标键 + 提示：宽度跟随键盘的视觉宽度，左右边缘与键盘对齐 -->
       <div class="board-sub" :style="{ width: BOARD_WIDTH * boardScale + 'px' }">
         <div class="mouse-board" :class="{ targeting: !!listening }">
-          <span class="mouse-label">🖱 鼠标</span>
+          <span class="mouse-label">{{ t("keybind.mouseLabel") }}</span>
           <button
             v-for="c in MOUSE_KEYS"
             :key="c.code"
@@ -919,7 +919,7 @@ async function save() {
               filterable
               clearable
               size="small"
-              placeholder="按模组筛选（可输入）"
+              :placeholder="t('keybind.filterModPlaceholder')"
             />
           </div>
           <!-- 扫描 jar 期间：不渲染卡片（否则会出现"没分组 / 没排序"的半成品）。
@@ -927,7 +927,7 @@ async function save() {
           <template v-if="scanning">
             <div v-if="showScan" class="scan-box glass">
               <div class="scan-head">
-                <span>正在读取模组与按键中文名…</span>
+                <span>{{ t("keybind.scanningNames") }}</span>
                 <span v-if="scanPercent != null" class="scan-pct">{{ scanPercent }}%</span>
               </div>
               <div class="scan-track">
@@ -939,9 +939,9 @@ async function save() {
                 <div v-else class="scan-fill indet"></div>
               </div>
               <div v-if="scanTotal" class="scan-sub">
-                已扫描 {{ scanDone }} / {{ scanTotal }} 个文件（模组多时需要一点时间）
+                {{ t("keybind.scanProgress", { done: scanDone, total: scanTotal }) }}
               </div>
-              <div v-else class="scan-sub">正在列出模组文件…</div>
+              <div v-else class="scan-sub">{{ t("keybind.scanningFiles") }}</div>
             </div>
             <div v-else class="scan-holder"></div>
           </template>
@@ -973,7 +973,7 @@ async function save() {
                 </div>
               </div>
             </div>
-            <div v-if="!visibleCards.length" class="kp-none pad">没有匹配的按键</div>
+            <div v-if="!visibleCards.length" class="kp-none pad">{{ t("keybind.noMatchingKey") }}</div>
           </div>
         </div>
     </template>

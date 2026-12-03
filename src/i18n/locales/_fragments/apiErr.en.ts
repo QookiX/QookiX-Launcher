@@ -1,0 +1,15 @@
+export default {
+  homeReadFailed: "Failed to read the home layout",
+  homeSaveFailed: "Failed to save the home layout",
+  homeResetFailed: "Failed to reset the home layout",
+  accountMsClientIdMissing: "Microsoft Client ID is not configured. Set it in Settings or rebuild with MS_CLIENT_ID.",
+  accountOfflineNameEmpty: "Username cannot be empty",
+  accountOfflineNameTooLong: "Username cannot exceed 16 characters",
+  accountOfflineUuidInvalid: "Invalid custom UUID. Enter a valid UUID.",
+  yggApiUrlEmpty: "Enter the skin server API URL",
+  yggCredentialsRequired: "Enter your account and password",
+  yggNoCharacter: "No character is available for this account",
+  yggRefreshFailed: "Failed to refresh the token. Sign in to the skin server again.",
+  yggSessionExpired: "Your skin server session has expired. Sign in again before launching.",
+  capeFetchFailed: "Failed to fetch the cape list",
+};

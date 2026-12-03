@@ -14,6 +14,7 @@ export default {
     login: "登录拾木空间",
     waiting: "已打开浏览器，请在授权页点击「允许」…授权完成会自动回到启动器。",
     loginSuccess: "拾木空间登录成功",
+    authCancelled: "拾木空间授权已取消",
     loggedOut: "已退出拾木空间账号",
     loggedInHint: "访问令牌有效期 3 天，过期后需重新授权。",
     expiresAt: "有效期至 {time}",

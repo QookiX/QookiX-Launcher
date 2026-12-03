@@ -22,7 +22,7 @@ export async function notifyOs(title: string, body: string) {
   try {
     if (document.hasFocus()) return;
     if (!(await ensurePermission())) return;
-    sendNotification({ title, body });
+    await sendNotification({ title, body });
   } catch {
     /* 通知失败（系统关了通知 / 插件不可用）不该影响主流程 */
   }

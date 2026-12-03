@@ -41,6 +41,7 @@ import {
   buildActionPalette,
   rgba,
   ACCENT_ALPHAS,
+  accentAlphaVar,
 } from "./theme";
 
 const subscriptions = useTauriListenerScope();
@@ -59,6 +60,7 @@ const route = useRoute();
 function applyLocale(lang: string | undefined | null) {
   if (lang === "en-US" || lang === "zh-CN") {
     i18n.global.locale.value = lang as AppLocale;
+    document.documentElement.lang = lang;
   }
 }
 
@@ -151,7 +153,7 @@ watch(accentColor, (hex) => {
   root.style.setProperty("--accent-soft", rgba(hex, 0.14));
   root.style.setProperty("--accent-contrast", ink);
   for (const a of ACCENT_ALPHAS) {
-    root.style.setProperty(`--accent-${String(Math.round(a * 100)).padStart(2, "0")}`, rgba(hex, a));
+    root.style.setProperty(accentAlphaVar(a), rgba(hex, a));
   }
 }, { immediate: true });
 
@@ -270,7 +272,7 @@ onMounted(async () => {
     await listen<{ instanceId: string; error: string }>(
       "share-import://game-install-failed",
       (ev) => {
-        notifyError(`游戏本体自动安装失败：${ev.payload.error}`);
+        notifyError(t("common.gameInstallFailed", { error: ev.payload.error }));
       }
     );
   } catch {
@@ -280,7 +282,7 @@ onMounted(async () => {
     await listen<{ instanceId: string; message: string }>(
       "tray://launch-failed",
       (ev) => {
-        notifyError(`启动失败：${ev.payload.message}`);
+        notifyError(t("common.launchFailed", { message: ev.payload.message }));
       }
     );
   } catch {

@@ -522,6 +522,7 @@ async fn download_instance(
     let tid_send = transfer_id.clone();
     let name_send = instance_name.clone();
     let id_send = id.clone();
+    let tmp_cleanup = tmp_path.clone();
 
     let stream = unfold(file, move |mut f| {
         let app = app_send.clone();
@@ -529,12 +530,14 @@ async fn download_instance(
         let name = name_send.clone();
         let iid = id_send.clone();
         let sent_state = sent_state.clone();
+        let cleanup = tmp_cleanup.clone();
         async move {
             use tokio::io::AsyncReadExt;
             let mut buf = vec![0u8; 64 * 1024];
             match f.read(&mut buf).await {
                 Ok(0) => {
-                    // 流结束 = 已经把所有字节交给 socket，标一个 done
+                    // 流结束 = 已经把所有字节交给 socket，删掉唯一临时包并标 done
+                    let _ = tokio::fs::remove_file(&cleanup).await;
                     log_lan(&format!("发送完成：{iid}（{name}）"));
                     emit_transfer(
                         &app,
@@ -1049,8 +1052,14 @@ fn pack_instance_to_file(
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "instance".to_string());
-    let tmp_path = std::env::temp_dir().join(format!("qookix-lan-{id}.zip"));
-    let _ = std::fs::remove_file(&tmp_path);
+    // 唯一文件名：多个手机/实例并发下载时不能互相截断同一个固定名临时包
+    let tmp_name = format!(
+        "qookix-lan-{}-{}-{}.zip",
+        id,
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let tmp_path = std::env::temp_dir().join(tmp_name);
     SKIP_LOGGED.store(0, std::sync::atomic::Ordering::Relaxed);
 
     let file = std::fs::File::create(&tmp_path)

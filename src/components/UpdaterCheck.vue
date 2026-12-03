@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { h, onMounted, ref } from "vue";
+import { h, onBeforeUnmount, onMounted, ref } from "vue";
 import { NButton, useDialog, useMessage } from "naive-ui";
 import { peekUpdate, downloadUpdate, updateReady, forceUpdateInfo, loadChangelogReleases, releasesInRange, type UpdateOffer } from "../updater";
 import UpdateNotes from "./UpdateNotes.vue";
@@ -14,11 +14,19 @@ const settings = useSettingsStore();
 const { t } = useI18n();
 const checking = ref(false);
 
+let startupTimer: ReturnType<typeof setTimeout> | null = null;
+function onBeforeUnload() {
+  if (startupTimer) clearTimeout(startupTimer);
+}
 onMounted(() => {
   // Check shortly after startup so the UI is ready and the home screen is shown.
-  const t = setTimeout(() => runCheck(), 2000);
+  startupTimer = setTimeout(() => runCheck(), 2000);
   // stop the check if the window is closed quickly
-  window.addEventListener("beforeunload", () => clearTimeout(t));
+  window.addEventListener("beforeunload", onBeforeUnload);
+});
+onBeforeUnmount(() => {
+  if (startupTimer) clearTimeout(startupTimer);
+  window.removeEventListener("beforeunload", onBeforeUnload);
 });
 
 async function runCheck() {

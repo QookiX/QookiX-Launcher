@@ -15,9 +15,19 @@ pub struct CrashLogEntry {
     pub kind: String,
 }
 
+/// 崩溃报告文件名只允许无分隔符的普通文件名，杜绝 `../` 越界。
+fn valid_filename(filename: &str) -> bool {
+    !filename.is_empty()
+        && !filename.contains('/')
+        && !filename.contains('\\')
+        && filename != ".."
+        && filename != "."
+}
+
 /// List crash reports and JVM hs_err logs for an instance.
 #[tauri::command]
 pub fn list_crash_logs(state: State<AppState>, id: String) -> Result<Vec<CrashLogEntry>, String> {
+    crate::fsutil::validate_id(&id, "实例")?;
     let inst_dir = state.root.join("instances").join(&id);
     let crash_dir = inst_dir.join("crash-reports");
     let mut out: Vec<CrashLogEntry> = Vec::new();
@@ -67,7 +77,7 @@ pub fn list_crash_logs(state: State<AppState>, id: String) -> Result<Vec<CrashLo
 #[tauri::command]
 pub fn analyze_crash_log(state: State<AppState>, id: String, filename: String) -> Result<CrashDiagnosis, String> {
     crate::fsutil::validate_id(&id, "实例")?;
-    if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename == ".." || filename == "." {
+    if !valid_filename(&filename) {
         return Err("非法文件名".into());
     }
     let inst_dir = state.root.join("instances").join(&id);
@@ -162,7 +172,7 @@ pub async fn ai_analyze_crash(
     filename: String,
 ) -> Result<CrashAIAnalysis, String> {
     crate::fsutil::validate_id(&id, "实例")?;
-    if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename == ".." || filename == "." {
+    if !valid_filename(&filename) {
         return Err("非法文件名".into());
     }
     let inst = crate::instances::get_instance(&state, &id).map_err(|e| e.to_string())?;
@@ -255,7 +265,7 @@ pub async fn submit_crash_ai_feedback(
 #[tauri::command]
 pub fn get_crash_report_content(state: State<AppState>, id: String, filename: String) -> Result<String, String> {
     crate::fsutil::validate_id(&id, "实例")?;
-    if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename == ".." || filename == "." {
+    if !valid_filename(&filename) {
         return Err("非法文件名".into());
     }
     let inst_dir = state.root.join("instances").join(&id);

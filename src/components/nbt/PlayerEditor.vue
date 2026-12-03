@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import { NButton, NSelect, NSwitch, useMessage } from "naive-ui";
 import { api } from "../../api";
 import type { PlayerData, PlayerSummary } from "../../types";
+import { createLatestRequest } from "../../composables/latestRequest";
 import { IconUser } from "../icons";
 
 const props = defineProps<{
@@ -37,17 +38,20 @@ const modeOptions = computed(() => [
   { label: t("nbt.modeSpectator"), value: 3 },
 ]);
 
+const playerRequest = createLatestRequest();
 async function load() {
+  const isLatest = playerRequest.start();
   loading.value = true;
   try {
     const r = await api.nbtReadPlayer(props.instanceId, props.world, props.player.uuid);
+    if (!isLatest()) return;
     // Pos 缺失 / 不完整时补零，避免 v-model 绑到 undefined
     while (r.pos.length < 3) r.pos.push(0);
     data.value = r;
   } catch (e) {
-    message.error(String(e));
+    if (isLatest()) message.error(String(e));
   } finally {
-    loading.value = false;
+    if (isLatest()) loading.value = false;
   }
 }
 
@@ -82,7 +86,7 @@ async function save() {
   }
 }
 
-watch(() => props.player.uuid, load, { immediate: true });
+watch(() => [props.instanceId, props.world, props.player.uuid], load, { immediate: true });
 </script>
 
 <template>

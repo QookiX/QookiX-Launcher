@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useTasksStore } from "./stores/tasks";
+import i18n from "./i18n";
 import { error as devError } from "./utils/logger";
 import packagedChangelog from "../CHANGELOG.md?releases";
 import { compareReleaseVersions } from "../scripts/shared/release-version.mjs";
@@ -232,8 +233,8 @@ async function runDownload(offer: UpdateOffer, onStatus?: ProgressFn): Promise<b
         emit({
           message:
             fraction != null
-              ? `下载中 ${Math.round(fraction * 100)}%…`
-              : "下载中…",
+              ? i18n.global.t("updaterCheck.downloading", { percent: Math.round(fraction * 100) })
+              : i18n.global.t("updaterCheck.downloadingPlain"),
           fraction,
           bytesDone: downloaded,
           bytesTotal: total ?? undefined,
@@ -244,16 +245,16 @@ async function runDownload(offer: UpdateOffer, onStatus?: ProgressFn): Promise<b
     registered = true;
     tasks.upsert(taskId, (t) => {
       t.activity = "download";
-      t.source = "启动器更新";
+      t.source = i18n.global.t("updaterCheck.downloadSource");
       t.stage = "download";
-      t.message = "准备下载更新…";
+      t.message = i18n.global.t("updaterCheck.downloadPreparing");
     });
 
     const receipt = await invoke<{ decisionId: number; version: string }>("download_update", {
       decisionId: offer.decisionId,
     });
     if (receipt.decisionId !== offer.decisionId || receipt.version !== offer.version) {
-      throw new Error("下载结果与已确认的更新版本不匹配");
+      throw new Error(i18n.global.t("updaterCheck.mismatch"));
     }
 
     tasks.upsert(taskId, (t) => {
@@ -263,7 +264,7 @@ async function runDownload(offer: UpdateOffer, onStatus?: ProgressFn): Promise<b
       t.fraction = 1;
       t.speed = 0;
       t.samples = [];
-      t.message = `v${receipt.version} 已下载，点击标题栏「重启以更新」安装`;
+      t.message = i18n.global.t("updaterCheck.downloadedWithVersion", { version: receipt.version });
     });
     // Downloaded, not installed: the user decides when to restart.
     updateReadyDecision.value = receipt.decisionId;
@@ -282,10 +283,10 @@ async function runDownload(offer: UpdateOffer, onStatus?: ProgressFn): Promise<b
         t.fraction = 0;
         t.speed = 0;
         t.samples = [];
-        t.message = `更新失败：${detail}`;
+        t.message = i18n.global.t("updaterCheck.downloadFailed", { detail });
       });
     }
-    throw new Error(`更新失败：${detail}`);
+    throw new Error(i18n.global.t("updaterCheck.downloadFailed", { detail }));
   } finally {
     unlisten?.();
   }
@@ -303,7 +304,7 @@ async function runDownload(offer: UpdateOffer, onStatus?: ProgressFn): Promise<b
 export async function applyUpdateNow(): Promise<void> {
   if (updateInstalling.value) return;
   const decisionId = updateReadyDecision.value;
-  if (decisionId == null) throw new Error("没有已下载的更新");
+  if (decisionId == null) throw new Error(i18n.global.t("updaterCheck.noDownloadedUpdate"));
   updateInstalling.value = true;
   try {
     await invoke("apply_app_update", { decisionId });

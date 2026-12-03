@@ -30,6 +30,7 @@ pub fn commit_install_data(data: &std::path::Path, install: &std::path::Path) ->
 }
 mod install;
 mod wish_pack;
+mod wish_local;
 mod wish_history;
 mod instances;
 mod keybinds_lang;
@@ -310,6 +311,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // 许愿式整合包：自然语言 → 装配清单；崩溃后的可执行修复建议
             wish_pack::wish_generate,
+            wish_local::wish_generate_local,
+            wish_pack::wish_quota,
             wish_pack::wish_fix,
             wish_pack::wish_refine,
             wish_pack::wish_chat,

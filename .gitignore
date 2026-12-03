@@ -31,6 +31,7 @@ dist-artifacts
 /app-icon.png
 
 # Editor directories and files
+.vs/
 .vscode/*
 !.vscode/extensions.json
 .idea

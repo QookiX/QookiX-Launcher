@@ -177,7 +177,7 @@ export const useAccountsStore = defineStore("accounts", {
             this.msError = "";
             await this.load(true);
             await this.select(acc.uuid);
-            this.msSuccess = `${acc.username} 登录成功`;
+            this.msSuccess = i18n.global.t("accounts.loginSuccess", { name: acc.username });
             return;
           } catch (e: unknown) {
             if (!this.msFlow) return;
@@ -190,7 +190,7 @@ export const useAccountsStore = defineStore("accounts", {
             return;
           }
         }
-        this.msError = "等待超时，请重新尝试";
+        this.msError = i18n.global.t("accounts.loginTimeout");
       } finally {
         this.msPolling = false;
       }
@@ -205,7 +205,7 @@ export const useAccountsStore = defineStore("accounts", {
         this.msPolling = false;
         await this.load(true);
         await this.select(acc.uuid);
-        this.msSuccess = `${acc.username} 登录成功`;
+        this.msSuccess = i18n.global.t("accounts.loginSuccess", { name: acc.username });
       } catch (e: unknown) {
         const msg = String(e);
         if (msg !== "__auth_pending__" && this.msFlow) {

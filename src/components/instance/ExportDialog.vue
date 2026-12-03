@@ -10,14 +10,20 @@ import { useTauriListenerScope } from "../../composables/tauriListeners";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import type { ExportGroup, ExportItem, ExportPreview, IdentifiedMod } from "../../types";
-import { fmtCount } from "../../utils/format";
+import { fmtBytes, fmtCount } from "../../utils/format";
 
 const { listen } = useTauriListenerScope();
 
 const props = defineProps<{ instanceId: string; instanceName: string }>();
 const show = defineModel<boolean>("show", { required: true });
 
-const { t } = useI18n();
+const { t, te } = useI18n();
+
+/** 分组标题优先用稳定 key 翻译，回退后端 label */
+function groupLabel(key: string, fallback: string): string {
+  const k = `exportDialog.group.${key}`;
+  return te(k) ? t(k) : fallback;
+}
 const message = useMessage();
 const loading = ref(false);
 const exporting = ref(false);
@@ -75,12 +81,19 @@ function toggleGroup(g: ExportGroup, on: boolean) {
   selected.value[g.key] = s;
 }
 
-/** 从后端 hint 文案提取徽标（已禁用 / 在线 / 未登记） */
+/** 徽标优先用后端稳定 badges；旧后端回退解析 hint 文案 */
 function itemBadges(it: ExportItem): { text: string; cls: string }[] {
   const out: { text: string; cls: string }[] = [];
-  if (it.hint?.includes("已禁用")) out.push({ text: t("exportDialog.badgeDisabled"), cls: "badge-gray" });
-  if (it.hint?.includes("在线来源")) out.push({ text: t("exportDialog.badgeOnline"), cls: "badge-blue" });
-  if (it.hint?.includes("未登记")) out.push({ text: t("exportDialog.badgeUnregistered"), cls: "badge-yellow" });
+  const badges = it.badges ?? (it.hint
+    ? [
+        ...(it.hint.includes("已禁用") ? ["disabled"] : []),
+        ...(it.hint.includes("在线来源") ? ["online"] : []),
+        ...(it.hint.includes("未登记") ? ["unregistered"] : []),
+      ]
+    : []);
+  if (badges.includes("disabled")) out.push({ text: t("exportDialog.badgeDisabled"), cls: "badge-gray" });
+  if (badges.includes("online")) out.push({ text: t("exportDialog.badgeOnline"), cls: "badge-blue" });
+  if (badges.includes("unregistered")) out.push({ text: t("exportDialog.badgeUnregistered"), cls: "badge-yellow" });
   return out;
 }
 function itemTitle(it: ExportItem): string {
@@ -130,18 +143,6 @@ const selectedSize = computed(() => {
   }
   return total;
 });
-
-function fmtSize(n: number): string {
-  if (n <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let v = n;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
-}
 
 function buildSelection() {
   const p = preview.value!;
@@ -250,7 +251,7 @@ function toggleCollapsed(g: ExportGroup) {
                   <svg v-if="allSelected(g)" viewBox="0 0 12 12"><path d="M2 6.2 4.8 9 10 3" /></svg>
                   <i v-else-if="someSelected(g)" class="cb-dash" />
                 </span>
-                <span class="ex-group-label">{{ g.label }}</span>
+                <span class="ex-group-label">{{ groupLabel(g.key, g.label) }}</span>
                 <span v-if="g.hint" class="ex-group-hint">{{ g.hint }}</span>
                 <span v-if="!g.required && g.items.length" class="ex-group-ops" @click.stop>
                   <button v-if="g.key === 'mods'" :disabled="identifying" @click="runIdentify">
@@ -283,7 +284,7 @@ function toggleCollapsed(g: ExportGroup) {
                         {{ it.label }}
                         <i v-for="b in itemBadges(it)" :key="b.text" class="ex-badge" :class="b.cls">{{ b.text }}</i>
                       </span>
-                      <span v-if="it.size" class="ex-size">{{ fmtSize(it.size) }}</span>
+                      <span v-if="it.size" class="ex-size">{{ fmtBytes(it.size) }}</span>
                     </div>
 
                     <div v-if="g.key === 'mods' && identifying && identProgress" class="ex-ident-progress">
@@ -325,7 +326,7 @@ function toggleCollapsed(g: ExportGroup) {
         </n-scrollbar>
 
         <p class="ex-tip">
-          {{ t("exportDialog.selectedSizePrefix") }}<b>{{ fmtSize(selectedSize) }}</b>{{ t("exportDialog.selectedSizeSuffix") }}
+          {{ t("exportDialog.selectedSizePrefix") }}<b>{{ fmtBytes(selectedSize) }}</b>{{ t("exportDialog.selectedSizeSuffix") }}
         </p>
 
         <n-collapse>

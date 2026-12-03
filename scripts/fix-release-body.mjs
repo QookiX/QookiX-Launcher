@@ -36,13 +36,6 @@ if (!tag && !all) {
   throw new Error('Usage: fix-release-body.mjs <tag>|--all [--dry-run]')
 }
 
-const api = 'https://api.github.com'
-const headers = {
-  Authorization: `Bearer ${token}`,
-  Accept: 'application/vnd.github+json',
-  'X-GitHub-Api-Version': '2022-11-28',
-}
-
 /** 只匹配下载表格的数据行：`| 类型 | `文件` | [下载](url) |` */
 const ROW = /^\|\s*([^|]*?)\s*\|\s*`([^`]+)`\s*\|\s*\[下载\]\(([^)]*)\)\s*\|\s*$/
 
@@ -86,23 +79,7 @@ function repairBody(body, assets, releaseTag) {
   return { body: lines.join('\n'), changed, rows, missing }
 }
 
-async function get(path) {
-  const res = await fetch(`${api}${path}`, { headers })
-  if (!res.ok) throw new Error(`GET ${path} → ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function patchBody(id, body) {
-  const res = await fetch(`${api}/repos/${repo}/releases/${id}`, {
-    method: 'PATCH',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ body }),
-  })
-  if (!res.ok) throw new Error(`PATCH release ${id} → ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function processRelease(release, releaseTag = release.tag_name) {
+async function processRelease(release, releaseTag = release.tag_name, client) {
   const { body, changed, rows, missing } = repairBody(release.body, release.assets, releaseTag)
   if (strict && missing.length) throw new Error(`Release links do not have uploaded assets: ${missing.join(', ')}`)
   const label = `${releaseTag} (${rows} 行表格 / ${release.assets.length} 个附件)`
@@ -115,28 +92,21 @@ async function processRelease(release, releaseTag = release.tag_name) {
     return 0
   }
   console.log(`  - ${label}: 修好 ${changed} 行${dryRun ? '（dry-run，未写入）' : ''}`)
-  if (!dryRun) await patchBody(release.id, body)
+  if (!dryRun) await client.edit(release.id, { body })
   return changed
 }
 
+const client = githubReleases(repo, token)
 let total = 0
 if (all) {
-  const releases = await get(`/repos/${repo}/releases?per_page=100&page=1`)
-  const everything = [...releases]
-  for (let page = 2; releases.length === 100; page++) {
-    const next = await get(`/repos/${repo}/releases?per_page=100&page=${page}`)
-    if (next.length === 0) break
-    everything.push(...next)
-    if (next.length < 100) break
-  }
+  const everything = await client.listAll()
   console.log(`检查 ${everything.length} 个 Release${dryRun ? '（dry-run）' : ''}`)
-  for (const rel of everything) total += await processRelease(rel)
+  for (const rel of everything) total += await processRelease(rel, rel.tag_name, client)
 } else {
-  const client = githubReleases(repo, token)
   const id = process.env.QOOKIX_RELEASE_ID
   const rel = id === undefined ? await client.find(tag) : await client.getDraft(tag, Number(id))
   if (!rel) throw new Error(`Release ${tag} was not found`)
-  total = await processRelease(rel, tag)
+  total = await processRelease(rel, tag, client)
 }
 
 if (total === 0) console.log('无需修改，全部链接都指向真实附件。')

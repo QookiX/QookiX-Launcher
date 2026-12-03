@@ -1,5 +1,4 @@
 use crate::accounts;
-use crate::models::*;
 use crate::state::AppState;
 use serde_json::Value;
 use tauri::State;
@@ -11,7 +10,7 @@ use tauri::State;
 pub fn list_accounts(state: State<AppState>) -> Result<Vec<Value>, String> {
     Ok(accounts::load_accounts(&state)
         .into_iter()
-        .map(|a| strip_account_tokens(serde_json::to_value(&a).unwrap_or_default()))
+        .map(|a| a.public_value())
         .collect())
 }
 
@@ -20,8 +19,8 @@ pub fn login_offline(
     state: State<AppState>,
     username: String,
     uuid: Option<String>,
-) -> Result<Account, String> {
-    accounts::create_offline(&state, &username, uuid.as_deref())
+) -> Result<Value, String> {
+    Ok(accounts::create_offline(&state, &username, uuid.as_deref())?.public_value())
 }
 
 #[tauri::command]
@@ -32,16 +31,7 @@ pub async fn login_ms_start(state: State<'_, AppState>) -> Result<Value, String>
 #[tauri::command]
 pub async fn login_ms_poll(state: State<'_, AppState>) -> Result<Value, String> {
     let acc = accounts::ms_poll(&state).await?;
-    Ok(strip_account_tokens(serde_json::to_value(&acc).unwrap_or_default()))
-}
-
-/// Remove sensitive token fields before sending an Account to the frontend.
-fn strip_account_tokens(mut v: Value) -> Value {
-    if let Some(obj) = v.as_object_mut() {
-        obj.remove("msa_refresh_token");
-        obj.remove("msa_access_token");
-    }
-    v
+    Ok(acc.public_value())
 }
 
 #[tauri::command]

@@ -15,4 +15,13 @@ export default {
   forceRestarting: "Download complete, restarting…",
   forceRetry: "Retry",
   forceUpdateNow: "Update now",
+  // Download-center entry text
+  downloadSource: "Launcher update",
+  downloadPreparing: "Preparing download…",
+  downloading: "Downloading {percent}%…",
+  downloadingPlain: "Downloading…",
+  downloadedWithVersion: "v{version} downloaded. Click \"Restart to update\" in the title bar to install.",
+  downloadFailed: "Update failed: {detail}",
+  mismatch: "Downloaded result does not match the confirmed update version",
+  noDownloadedUpdate: "No downloaded update available",
 };

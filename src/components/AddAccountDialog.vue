@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAccountsStore } from "../stores/accounts";
 import { useI18n } from "vue-i18n";
 import { copyText } from "../utils/clipboard";
+import { apiErrorMessage } from "../utils/apiError";
 import { api } from "../api";
 import type { Account } from "../types";
 
@@ -39,7 +40,7 @@ async function addOffline() {
     show.value = false;
     emit("added");
   } catch (e) {
-    message.error(String(e));
+    message.error(apiErrorMessage(e));
   } finally {
     addingOffline.value = false;
   }
@@ -59,9 +60,8 @@ const yggLoggingIn = ref(false);
 const yggAdding = ref(false);
 
 interface LoginResult {
-  /** 密码登录有；OAuth2 登录在选角色后才由后端签发，此处为空 */
-  accessToken?: string;
-  clientToken?: string;
+  /** 密码登录后后端暂存令牌，前端只持一次性句柄 */
+  sessionId?: string;
   server: string;
   serverName: string;
   links: { homepage: string; register: string };
@@ -81,7 +81,7 @@ async function yggOauthLogin() {
   try {
     await accounts.startYggOauth();
   } catch (e) {
-    message.error(String(e));
+    message.error(apiErrorMessage(e));
   } finally {
     yggOauthStarting.value = false;
   }
@@ -114,11 +114,12 @@ watch(
 
 const serverOptions = computed(() => [
   { label: "LittleSkin", value: "little" },
-  { label: "拾木空间", value: "shimu" },
+  { label: t("shimu.title"), value: "shimu" },
   { label: t("yggLogin.customServer"), value: "custom" },
 ]);
 const PRESET_ROOTS: Record<"little" | "shimu", string> = { little: LITTLE_ROOT, shimu: SHIMU_ROOT };
-const PRESET_LABELS: Record<"little" | "shimu", string> = { little: "LittleSkin", shimu: "拾木空间" };
+const presetLabel = (key: "little" | "shimu") =>
+  key === "little" ? "LittleSkin" : t("shimu.title");
 const PRESET_LINKS: Record<"little" | "shimu", { homepage: string; register: string }> = {
   little: LITTLE_LINKS,
   shimu: SHIMU_LINKS,
@@ -130,7 +131,7 @@ const serverLabel = computed(() => {
   if (serverChoice.value === "custom") {
     return yggResult.value?.serverName || customRoot.value.trim() || t("yggLogin.customServer");
   }
-  return PRESET_LABELS[serverChoice.value as "little" | "shimu"];
+  return presetLabel(serverChoice.value as "little" | "shimu");
 });
 const homepageUrl = computed(() => {
   if (serverChoice.value === "custom") return yggResult.value?.links.homepage || "";
@@ -157,7 +158,7 @@ async function yggLogin() {
     chosenProfile.value = profiles.length === 1 ? profiles[0].id : "";
     if (profiles.length === 1) await yggAdd();
   } catch (e) {
-    message.error(String(e));
+    message.error(apiErrorMessage(e));
   } finally {
     yggLoggingIn.value = false;
   }
@@ -179,11 +180,12 @@ async function yggAdd() {
       acc = await accounts.addYggOauthAccount(profile.id, r.authorizationId);
       if (yggResult.value !== r) return;
     } else {
+      if (!r.sessionId) {
+        message.error(t("yggLogin.sessionExpired"));
+        return;
+      }
       acc = await api.yggdrasilAddAccount({
-        serverUrl: r.server,
-        serverName: r.serverName,
-        accessToken: r.accessToken || "",
-        clientToken: r.clientToken || "",
+        sessionId: r.sessionId,
         profileId: profile.id,
         profileName: profile.name,
       });
@@ -194,7 +196,7 @@ async function yggAdd() {
     show.value = false;
     emit("added", acc);
   } catch (e) {
-    message.error(String(e));
+    message.error(apiErrorMessage(e));
   } finally {
     yggAdding.value = false;
   }
@@ -214,7 +216,7 @@ async function startMs() {
       accounts.msError = "";
     }
   } catch (e) {
-    message.error(String(e));
+    message.error(apiErrorMessage(e));
   } finally {
     msStarting.value = false;
   }

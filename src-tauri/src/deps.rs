@@ -62,6 +62,8 @@ pub fn check(state: &AppState, instance_id: &str) -> Result<Value, String> {
 
     // mod id（小写） -> (启用中的文件, 禁用中的文件)
     let mut provided: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+    // mod id（小写） -> (自身版本, 文件名)，用于版本范围校验
+    let mut versions: HashMap<String, (String, String)> = HashMap::new();
     let mut metas: Vec<(String, bool, ModJarMeta)> = Vec::new();
     let mut unreadable = 0usize;
 
@@ -69,9 +71,13 @@ pub fn check(state: &AppState, instance_id: &str) -> Result<Value, String> {
         match content_metadata::parse_mod_jar(path) {
             Some(meta) => {
                 if let Some(id) = &meta.mod_id {
-                    let entry = provided.entry(id.to_lowercase()).or_default();
+                    let key = id.to_lowercase();
+                    let entry = provided.entry(key.clone()).or_default();
                     if *enabled {
                         entry.0.push(name.clone());
+                        if let Some(v) = &meta.version {
+                            versions.insert(key, (v.clone(), name.clone()));
+                        }
                     } else {
                         entry.1.push(name.clone());
                     }
@@ -140,13 +146,205 @@ pub fn check(state: &AppState, instance_id: &str) -> Result<Value, String> {
         }
     }
 
+    // 版本范围不满足：模组装了，但版本不在依赖方声明的范围内。
+    // 这类问题只报"缺失"是查不出来的——文件在、mod id 也在，只是版本对不上，
+    // 启动时会崩在 mixin / NoSuchMethod，日志里根本看不出是版本问题。
+    let mut version_mismatch: Vec<Value> = Vec::new();
+    for (filename, enabled, meta) in &metas {
+        if !enabled {
+            continue;
+        }
+        for dep in &meta.depends {
+            let req = dep.requirement.trim();
+            if dep.kind != "required" || is_env_mod(&dep.mod_id) || req.is_empty() || req == "*" {
+                continue;
+            }
+            let key = dep.mod_id.to_lowercase();
+            let Some((have, _)) = versions.get(&key) else { continue };
+            if version_in_range(have, req) {
+                continue;
+            }
+            version_mismatch.push(json!({
+                "modId": dep.mod_id,
+                "have": have,
+                "requirement": req,
+                "requiredBy": filename,
+            }));
+        }
+    }
+
     Ok(json!({
         "instanceId": instance.id,
         "checkedMods": metas.iter().filter(|(_, en, _)| *en).count(),
         "unreadable": unreadable,
         "missing": missing.into_values().collect::<Vec<_>>(),
         "duplicates": duplicates,
+        "versionMismatch": version_mismatch,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// 版本范围比较（Maven 风格）
+// ---------------------------------------------------------------------------
+
+/// 取出版本号里真正参与比较的部分。
+///
+/// 模组版本有两种常见写法：
+/// - `6.0.10+mc1.21.1`：`+` 后面是构建元数据，直接丢掉；
+/// - `1.21-2.2.1` / `1.21.1-3.9.2`：横线前是 MC 版本，后面才是模组自己
+///   的版本。如果整串一起按数字段比较，`1.21-2.2.1` 和 `1.21-3.3.0` 会
+///   双双解析成 `[1, 21]` 被判相等——实测 Supplementaries 要 moonlight
+///   `1.21-3.3.0` 以上，而我们装了 `1.21-2.2.1`，体检却说没问题。
+fn ver_core(v: &str) -> &str {
+    let s = v.split('+').next().unwrap_or("").trim();
+    if let Some((head, tail)) = s.rsplit_once('-') {
+        let digit_start = |x: &str| x.chars().next().is_some_and(|c| c.is_ascii_digit());
+        // 只有「两边都以数字开头」才认定是 MC版本-模组版本 的写法；
+        // `1.0.0-beta` 这种预发布尾巴保持整体解析（beta 不含数字，会退化成 1.0.0）
+        if digit_start(head) && digit_start(tail) && tail.chars().any(|c| c.is_ascii_digit()) {
+            return tail;
+        }
+    }
+    s
+}
+
+fn ver_parts(v: &str) -> Vec<u64> {
+    ver_core(v)
+        .split('.')
+        .map(|x| x.trim().parse().unwrap_or(0))
+        .collect()
+}
+
+fn ver_cmp(a: &str, b: &str) -> i32 {
+    let pa = ver_parts(a);
+    let pb = ver_parts(b);
+    for i in 0..pa.len().max(pb.len()) {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y {
+            return if x > y { 1 } else { -1 };
+        }
+    }
+    0
+}
+
+/// 判断版本是否落在 mods.toml 的 versionRange 里。
+/// 支持 `[1.0,2.0)` / `[1.0,)` / `(,2.0]` / `1.21.1` / `*` / `>=1.0`。
+/// 版本串带后缀（`6.0.10+mc1.21.1`）时只比较前面的数字段。
+pub fn version_in_range(ver: &str, range: &str) -> bool {
+    let r = range.trim();
+    if r.is_empty() || r == "*" {
+        return true;
+    }
+    let bytes = r.as_bytes();
+    let mut blocks: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'[' || b == b'(' {
+            start = Some(i);
+        } else if (b == b']' || b == b')') && start.is_some() {
+            blocks.push(&r[start.take().unwrap()..=i]);
+        }
+    }
+    if !blocks.is_empty() {
+        for blk in blocks {
+            let lo_inc = blk.starts_with('[');
+            let hi_inc = blk.ends_with(']');
+            let inner = &blk[1..blk.len() - 1];
+            // `[1.21.1]` 这种没有逗号的是精确版本，不是范围
+            if !inner.contains(',') {
+                if ver_cmp(ver, inner.trim()) == 0 {
+                    return true;
+                }
+                continue;
+            }
+            let mut it = inner.splitn(2, ',');
+            let lo = it.next().unwrap_or("").trim();
+            let hi = it.next().unwrap_or("").trim();
+            let mut ok = true;
+            if !lo.is_empty() {
+                let c = ver_cmp(ver, lo);
+                if if lo_inc { c < 0 } else { c <= 0 } {
+                    ok = false;
+                }
+            }
+            if !hi.is_empty() {
+                let c = ver_cmp(ver, hi);
+                if if hi_inc { c > 0 } else { c >= 0 } {
+                    ok = false;
+                }
+            }
+            if ok {
+                return true;
+            }
+        }
+        return false;
+    }
+    if let Some(rest) = r.strip_prefix(">=") {
+        return ver_cmp(ver, rest.trim()) >= 0;
+    }
+    if let Some(rest) = r.strip_prefix("<=") {
+        return ver_cmp(ver, rest.trim()) <= 0;
+    }
+    if let Some(rest) = r.strip_prefix('>') {
+        return ver_cmp(ver, rest.trim()) > 0;
+    }
+    if let Some(rest) = r.strip_prefix('<') {
+        return ver_cmp(ver, rest.trim()) < 0;
+    }
+    ver_cmp(ver, r) == 0
+}
+
+#[cfg(test)]
+mod version_range_tests {
+    use super::version_in_range;
+
+    #[test]
+    fn open_lower_bound() {
+        assert!(version_in_range("6.0.10", "[6.0.10,)"));
+        assert!(version_in_range("21.1.268", "[21.1.219,)"));
+        // 实测踩过的组合：create 6.0.0 不满足附属要求的 6.0.10
+        assert!(!version_in_range("6.0.0", "[6.0.10,)"));
+        assert!(!version_in_range("21.1.100", "[21.1.219,)"));
+    }
+
+    #[test]
+    fn closed_range() {
+        assert!(version_in_range("6.0.7", "[6.0.7,6.1.0)"));
+        assert!(version_in_range("6.0.10", "[6.0.7,6.1.0)"));
+        assert!(!version_in_range("6.1.0", "[6.0.7,6.1.0)"));
+    }
+
+    #[test]
+    fn exact_and_wildcard() {
+        assert!(version_in_range("1.21.1", "[1.21.1]"));
+        assert!(!version_in_range("1.21.2", "[1.21.1]"));
+        assert!(version_in_range("anything", "*"));
+        assert!(version_in_range("anything", ""));
+    }
+
+    #[test]
+    fn mc_prefixed_versions() {
+        // Supplementaries 要求 moonlight `1.21-3.3.0` 以上，装的是 `1.21-2.2.1`。
+        // 如果把整串按数字段比，两边都会变成 [1,21] 被判相等。
+        assert!(!version_in_range("1.21-2.2.1", "[1.21-3.3.0,)"));
+        assert!(version_in_range("1.21-3.3.0", "[1.21-3.3.0,)"));
+        assert!(version_in_range("1.21.1-3.9.2", "[1.21-3.3.0,)"));
+    }
+
+    #[test]
+    fn version_suffix_is_ignored() {
+        // 模组版本常带构建元数据，比较时只看数字段
+        assert!(version_in_range("6.0.10+mc1.21.1", "[6.0.10,)"));
+        assert!(version_in_range("21.1.47+neoforge-1.21.1", "[21.1.40,)"));
+    }
+
+    #[test]
+    fn comparison_operators() {
+        assert!(version_in_range("1.5", ">=1.2"));
+        assert!(!version_in_range("1.1", ">=1.2"));
+        assert!(version_in_range("1.1", "<1.2"));
+    }
 }
 
 /// 递归解析所选版本的必需前置树（BFS，含传递前置），

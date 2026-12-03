@@ -1,6 +1,8 @@
 import home from "./_fragments/home.en";
+import apiErr from "./_fragments/apiErr.en";
 import browse from "./_fragments/browse.en";
 import onboardingBar from "./_fragments/onboardingBar.en";
+import onboarding from "./_fragments/onboarding.en";
 import accountChip from "./_fragments/accountChip.en";
 import fileManager from "./_fragments/fileManager.en";
 import serverFileManager from "./_fragments/serverFileManager.en";
@@ -53,7 +55,22 @@ export default {
   multiplayer,
   serverDetail,
   downloads,
+  accounts: {
+    loginSuccess: "Signed in as {name}",
+    loginTimeout: "Timed out waiting. Please try again.",
+  },
+  deepLink: {
+    missingAlias: "Protocol is missing the instance alias: qookix://launch/<alias>",
+    instanceNotFound: "No instance with alias \"{alias}\" was found",
+    launching: "Launching \"{name}\"",
+    launchFailed: "Failed to launch: {error}",
+  },
   common: {
+    filterJava: "Java executable",
+    filterSchematics: "Schematics",
+    filterResourcePacks: "Resource packs",
+    gameInstallFailed: "Failed to install the game automatically: {error}",
+    launchFailed: "Failed to launch: {message}",
     imagePreview: "Image preview",
     viewMode: "View mode",
     skinModel: "Skin model",
@@ -170,6 +187,8 @@ export default {
     confirmImport: "Import",
   },
   onboardingBar,
+  onboarding,
+  apiErr,
   accountChip,
   fileManager,
   serverFileManager,

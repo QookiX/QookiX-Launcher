@@ -66,6 +66,15 @@ export function githubReleases(repo, token, request = fetch) {
 
   return {
     find,
+    async listAll() {
+      const all = []
+      for (let page = 1; page <= 100; page++) {
+        const releases = await json(`${endpoint}?per_page=100&page=${page}`)
+        all.push(...releases)
+        if (releases.length < 100) return all
+      }
+      throw new Error('Release history exceeds the lookup limit')
+    },
     async getDraft(tag, id) {
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid GitHub release ID')
       const release = await json(`${endpoint}/${id}`)

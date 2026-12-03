@@ -207,6 +207,15 @@ const RULE_SPECS: &[RuleSpec] = &[
         confidence: 84,
     },
     RuleSpec {
+        id: "jpms_duplicate_neoforge",
+        severity: "mod",
+        title: "重复模块：{src}",
+        reason: "模块 {src} 与加载器本体同时提供了 neoforge 模块，通常是某个模组的 alpha/beta 版本打包了重复的 neoforge 库。",
+        advice: "把提供 {src} 的模组换成正式版（release）或更新版本；多为 EnderIO alpha 等测试版引入。不要删除 neoforge 本体。",
+        pattern: r"ResolutionException: Module (?P<src>[^\s]+) reads more than one module named neoforge",
+        confidence: 92,
+    },
+    RuleSpec {
         id: "mod_resolution_missing",
         severity: "mod",
         title: "缺少前置模组：{dst}",
@@ -1318,6 +1327,18 @@ Details:
             d.causes.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
         );
         assert!(d.advice.contains("modmenu"), "建议里应出现缺失的模组名：{}", d.advice);
+    }
+
+    #[test]
+    fn detects_jpms_duplicate_neoforge() {
+        let log = r#"java.lang.module.ResolutionException: Module Regilite.alpha reads more than one module named neoforge"#;
+        let d = analyze_text(log, None);
+        assert!(
+            d.causes.iter().any(|c| c.id == "jpms_duplicate_neoforge"),
+            "应识别 JPMS 重复 neoforge 模块，实际：{:?}",
+            d.causes.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+        );
+        assert!(d.advice.contains("release"), "建议里应提示换正式版：{}", d.advice);
     }
 
     #[test]

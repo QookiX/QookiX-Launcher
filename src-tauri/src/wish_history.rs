@@ -22,6 +22,9 @@ pub struct WishHistoryItem {
     pub messages: Vec<WishChatMessage>,
     #[serde(default)]
     pub instance_id: Option<String>,
+    /// 自动检查记录：从实例详情返回许愿页后要能接着看、接着修
+    #[serde(default)]
+    pub fix_log: Vec<String>,
 }
 
 fn path(state: &AppState) -> std::path::PathBuf {

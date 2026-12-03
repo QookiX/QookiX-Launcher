@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { motionScrollBehavior, prefersReducedMotion } from "../composables/useMotionPreference";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useMessage } from "naive-ui";
 import { useSettingsStore } from "../stores/settings";
 import { useInstancesStore } from "../stores/instances";
@@ -36,6 +37,7 @@ const message = useMessage();
 const instances = useInstancesStore();
 const cloudOpen = ref(false);
 const changelogRevision = ref(0);
+const route = useRoute();
 const tab = ref<SettingsTab>("general");
 
 /**
@@ -238,7 +240,19 @@ watch(
   { deep: true, flush: "sync" }
 );
 
-onMounted(() => { void settings.load().catch((error) => message.error(String(error))); });
+onMounted(() => {
+  void settings.load().catch((error) => message.error(String(error)));
+  // 支持从别处跳到指定卡片（如许愿页「在本机生成」的说明里有入口）：
+  // /settings?tab=content&card=content-translate
+  const card = String(route.query.card || "");
+  const wantTab = String(route.query.tab || "");
+  if (wantTab && wantTab in panels) {
+    tab.value = wantTab as SettingsTab;
+  }
+  if (!card) return;
+  // 等设置数据回来、面板渲染完再滚过去，否则拿到的还是空节点
+  setTimeout(() => scrollToSetting(card), 320);
+});
 onBeforeUnmount(() => {
   if (saveTimer) {
     clearTimeout(saveTimer);

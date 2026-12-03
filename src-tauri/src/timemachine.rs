@@ -1484,6 +1484,7 @@ pub async fn timemachine_capture(
             }
         }
     } else {
+        crate::instances::validate_instance_id(&instance_id)?;
         instance_id
     };
     capture_and_upload(
@@ -1500,6 +1501,7 @@ pub async fn timemachine_list(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> Result<Value, String> {
+    crate::instances::validate_instance_id(&instance_id)?;
     list(&state, &instance_id).await
 }
 
@@ -1550,7 +1552,10 @@ pub async fn timemachine_flush(
     instance_id: Option<String>,
 ) -> Result<Value, String> {
     let ids: Vec<String> = match instance_id.filter(|s| !s.trim().is_empty()) {
-        Some(id) => vec![id],
+        Some(id) => {
+            crate::instances::validate_instance_id(&id)?;
+            vec![id]
+        }
         None => instances_with_pending(&state),
     };
     let mut uploaded = 0u64;
@@ -1660,6 +1665,9 @@ pub fn timemachine_set_config(
 /// 本地保留的截图副本（未开启上传也能看）
 #[tauri::command]
 pub fn timemachine_local_shots(state: State<'_, AppState>, instance_id: String) -> Vec<String> {
+    if crate::instances::validate_instance_id(&instance_id).is_err() {
+        return Vec::new();
+    }
     local_shots(&state, &instance_id)
         .into_iter()
         .map(|p| p.to_string_lossy().to_string())

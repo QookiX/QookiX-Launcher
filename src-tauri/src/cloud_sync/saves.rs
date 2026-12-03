@@ -6,8 +6,6 @@
 
 use super::store::{self, WorldLink};
 use crate::state::AppState;
-use sha2::Digest;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// 打包时排除的运行时文件（游戏运行中这些文件不可靠/无意义）
@@ -278,17 +276,7 @@ fn fmt_size_lossy(bytes: u64) -> String {
 
 /// 计算文件 sha256（小写十六进制）。
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("打开文件失败: {e}"))?;
-    let mut hasher = sha2::Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("读取失败: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
+    crate::util::file_sha256(path).ok_or_else(|| format!("无法计算文件哈希: {}", path.display()))
 }
 
 /// 恢复：把一个或多个分卷 zip 解压到 `saves/<world>`。

@@ -64,8 +64,8 @@ pub fn cloud_sync_disconnect(state: State<'_, AppState>) -> Result<(), String> {
 pub async fn cloud_sync_init_repo(state: State<'_, AppState>) -> Result<Value, String> {
     let r = repo::ensure(&state).await;
     match &r {
-        Ok(v) => println!("[cloud_sync] init_repo ok: {}", v),
-        Err(e) => println!("[cloud_sync] init_repo failed: {e}"),
+        Ok(v) => crate::util::log_line(&format!("[cloud_sync] init_repo ok: {v}")),
+        Err(e) => crate::util::log_line(&format!("[cloud_sync] init_repo failed: {e}")),
     }
     r
 }

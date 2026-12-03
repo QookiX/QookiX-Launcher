@@ -139,6 +139,29 @@ pub fn human_bytes(n: u64) -> String {
     }
 }
 
+/// 按空白拆分参数串，尊重双引号（含空格的路径如 `-javaagent:"C:\Program Files\x.jar` 不拆开）。
+/// 换行也作为分隔符，方便一行一个参数地填写。
+pub fn split_quoted_args(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    for c in input.chars() {
+        match c {
+            '"' => in_quote = !in_quote,
+            c if c.is_whitespace() && !in_quote => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Mojang launch rules
 // ---------------------------------------------------------------------------

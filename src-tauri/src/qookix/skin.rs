@@ -71,23 +71,21 @@ pub async fn qookix_skins(
     if uids.is_empty() {
         return Ok(json!({ "skins": {} }));
     }
-    let list = uids
-        .iter()
-        .take(50)
-        .map(|u| u.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let v = api::get(
-        &state,
-        "/api/v1/skins",
-        vec![("uids".to_string(), list)],
-    )
-    .await?;
-    // skins 是 { uid: {skin,cape,model} }，逐个补绝对地址
+    // 分批请求：每批 50 个 uid，全部取整，避免 take(50) 静默丢掉后面的好友皮肤
     let mut out = serde_json::Map::new();
-    if let Some(map) = v.get("skins").and_then(|m| m.as_object()) {
-        for (uid, rec) in map {
-            out.insert(uid.clone(), absolutize(rec.clone()));
+    for batch in uids.chunks(50) {
+        let list = batch.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        let v = api::get(
+            &state,
+            "/api/v1/skins",
+            vec![("uids".to_string(), list)],
+        )
+        .await?;
+        // skins 是 { uid: {skin,cape,model} }，逐个补绝对地址
+        if let Some(map) = v.get("skins").and_then(|m| m.as_object()) {
+            for (uid, rec) in map {
+                out.insert(uid.clone(), absolutize(rec.clone()));
+            }
         }
     }
     Ok(json!({ "skins": out }))

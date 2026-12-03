@@ -284,7 +284,8 @@ pub async fn list_instance_files(
             }
             files.push(json!({
                 "name": e.file_name().to_string_lossy().to_string(),
-                "path": path.to_string_lossy().to_string(),
+                // 不向 WebView 暴露实例目录的绝对路径；前端只用 name/icon
+                "path": e.file_name().to_string_lossy().to_string(),
                 "size": meta.len(),
                 "modified": meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
                 "isDir": meta.is_dir(),
@@ -390,6 +391,15 @@ pub async fn collect_diagnostics(
 #[tauri::command]
 pub fn save_diagnostics_report(path: String, content: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
+    // 报告是纯文本，拒绝写成可执行/脚本文件，避免命令被滥用投放恶意文件
+    let bad_ext = ["exe", "dll", "sys", "bat", "cmd", "ps1", "sh", "msi", "scr", "hta"];
+    if p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| bad_ext.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+    {
+        return Err("诊断报告只能保存为文本文件".into());
+    }
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }

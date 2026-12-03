@@ -13,7 +13,19 @@ use tauri::{Manager, State};
 /// 打包成 GUI 后看不到 console，前端排查线上问题只能靠落盘。
 #[tauri::command]
 pub fn log_debug(msg: String) {
-    crate::util::log_line(&msg);
+    // 单条日志限长，避免前端异常调用无限写盘耗尽磁盘
+    const MAX: usize = 4096;
+    if msg.len() > MAX {
+        let cut = msg
+            .char_indices()
+            .map(|(i, _)| i)
+            .take_while(|&i| i <= MAX)
+            .last()
+            .unwrap_or(0);
+        crate::util::log_line(&msg[..cut]);
+    } else {
+        crate::util::log_line(&msg);
+    }
 }
 
 /// 读取设置。
@@ -28,8 +40,13 @@ pub fn get_settings(state: State<AppState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn set_settings(state: State<AppState>, patch: Value) -> Result<Value, String> {
+pub fn set_settings(app: tauri::AppHandle, state: State<AppState>, patch: Value) -> Result<Value, String> {
+    let old_language = state.settings().language.clone();
     let updated = settings::update_settings(&state, patch)?;
+    // 托盘是原生菜单，语言变化后重建才能切文案（A113）
+    if updated.language != old_language {
+        crate::refresh_tray_menu(&app);
+    }
     Ok(settings::frontend_view(&updated))
 }
 
@@ -74,6 +91,28 @@ pub async fn test_mirror(state: State<'_, AppState>, base: String) -> Result<Val
     let url = if base.is_empty() {
         crate::mirror::OFFICIAL_MANIFEST.to_string()
     } else {
+        if base.len() > 256 {
+            return Err("镜像地址过长".into());
+        }
+        let parsed = reqwest::Url::parse(&base).map_err(|_| "镜像地址无效".to_string())?;
+        if parsed.scheme() != "https" {
+            return Err("镜像地址必须使用 HTTPS".into());
+        }
+        let host = parsed.host_str().ok_or("镜像地址缺少主机名")?.to_ascii_lowercase();
+        if host == "localhost" || host.ends_with(".local") || !host.contains('.') {
+            return Err("镜像地址指向本机或内网，已拒绝".into());
+        }
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            let internal = match ip {
+                std::net::IpAddr::V4(v4) => {
+                    v4.is_loopback() || v4.is_private() || v4.is_link_local()
+                }
+                std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+            };
+            if internal {
+                return Err("镜像地址指向内网，已拒绝".into());
+            }
+        }
         format!("{base}/mc/game/version_manifest_v2.json")
     };
     let start = std::time::Instant::now();

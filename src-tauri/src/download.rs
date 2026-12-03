@@ -192,7 +192,10 @@ pub async fn download_many(
                         break;
                     }
                     Err(e) => {
-                        let permanent = e.contains("HTTP 4") || e.contains("HTTP 5");
+                        // 只有 4xx（除 408/429 可重试）是永久失败；5xx 多为临时故障，保留退避重试
+                        let permanent = e.contains("HTTP 4")
+                            && !e.contains("HTTP 408")
+                            && !e.contains("HTTP 429");
                         result = Err(e);
                         if permanent || cancel.is_cancelled() {
                             break;
@@ -823,6 +826,7 @@ mod diag {
                 ms_flow: Arc::new(Mutex::new(None)),
                 shimu: Mutex::new(crate::shimu::ShimuAuth::default()),
                 ygg_oauth: Mutex::new(crate::yggdrasil_oauth::YggOauthPending::default()),
+                ygg_login: Mutex::new(crate::yggdrasil::YggLoginPending::default()),
                 java_cache: Mutex::new(None),
                 terracotta: Mutex::new(None),
                 pending_update: Mutex::new(crate::updater::UpdateCache::default()),

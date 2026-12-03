@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vSegmented } from "../composables/vSegmented";
 import { motionScrollBehavior } from "../composables/useMotionPreference";
+import { createLatestRequest } from "../composables/latestRequest";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -689,16 +690,20 @@ let listErrAt = 0;
 /** 首次加载不做"新截图"高亮，否则一进页面满屏都在闪 */
 let firstLoad = true;
 
+const shotsRequest = createLatestRequest();
 /** 读取时间轴（本地 + 云端合并）；`quiet` 用于首次打开（仓库可能还没建，不必弹错） */
 async function loadShots(quiet = false) {
+  const isLatest = shotsRequest.start();
   try {
     const r = await api.timemachineListAll();
+    if (!isLatest()) return;
     const before = new Set(shots.value.map((s) => s.id));
     shots.value = [...r.shots].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
     if (firstLoad) firstLoad = false;
     else markFresh(before);
     void loadThumbs();
   } catch (e) {
+    if (!isLatest()) return;
     // 截了图却列不出来时必须说出来（之前这里静默吞掉，看起来就像"没上传成功"）
     if (quiet) return;
     const key = String(e);

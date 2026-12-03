@@ -905,6 +905,14 @@ pub async fn shimu_download_file(
     file_id: Option<i64>,
 ) -> Result<Value, String> {
     let url = allowed_download_url(&url)?;
+    // 正式令牌只发给拾木自有域名；第三方 CDN 匿名下载，避免帖子里的外部链接收走令牌。
+    let trusted_host = url
+        .host_str()
+        .map(|h| {
+            let h = h.to_ascii_lowercase();
+            h == "mcimg.com" || h.ends_with(".mcimg.com")
+        })
+        .unwrap_or(false);
     let request = current_token(&app_state)?;
 
     // 付费资源：先查权益，没买就下单（免费/已购时接口会返回对应提示，可忽略）
@@ -932,10 +940,11 @@ pub async fn shimu_download_file(
     }
 
     app_state.shimu.lock().unwrap().check_request(&request)?;
-    let resp = app_state
-        .client
-        .get(url.clone())
-        .bearer_auth(&request.token)
+    let mut req = app_state.client.get(url.clone());
+    if trusted_host {
+        req = req.bearer_auth(&request.token);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| format!("下载失败: {e}"))?;
@@ -955,11 +964,19 @@ pub async fn shimu_download_file(
         .get(reqwest::header::CONTENT_DISPOSITION)
         .and_then(|v| v.to_str().ok())
         .and_then(filename_from_disposition);
-    let bytes = resp.bytes().await.map_err(|e| format!("读取附件失败: {e}"))?;
-    app_state.shimu.lock().unwrap().check_request(&request)?;
-    if bytes.len() as u64 > MAX_DOWNLOAD {
-        return Err("附件超过 512 MiB，未保存".into());
+    // 流式分块读取并累计字节上限：content-length 可能缺失或撒谎，
+    // 不能直接 resp.bytes() 把整份响应读进内存再判断大小。
+    use futures_util::StreamExt;
+    let mut stream = resp.bytes_stream();
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("读取附件失败: {e}"))?;
+        if bytes.len() as u64 + chunk.len() as u64 > MAX_DOWNLOAD {
+            return Err("附件超过 512 MiB，未保存".into());
+        }
+        bytes.extend_from_slice(&chunk);
     }
+    app_state.shimu.lock().unwrap().check_request(&request)?;
 
     let name = file_name
         .or(header_name)

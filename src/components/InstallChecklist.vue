@@ -6,6 +6,7 @@ import { api } from "../api";
 import type { ProjectHit, ProjectVersion, Instance } from "../types";
 import { IconDownload } from "./icons";
 import VersionPicker from "./VersionPicker.vue";
+import { createLatestRequest } from "../composables/latestRequest";
 
 const props = defineProps<{
   show: boolean;
@@ -53,15 +54,21 @@ function pickDefault(vers: ProjectVersion[]): string | null {
   return vers[0].id;
 }
 
+const versionsRequest = createLatestRequest();
+const depsRequest = createLatestRequest();
+
 async function loadAll() {
   if (!props.project || !props.instance) return;
   const proj = props.project;
   const inst = props.instance;
+  versionsRequest.invalidate();
+  depsRequest.invalidate();
   loading.value = true;
   mainVersions.value = [];
   mainVersionId.value = null;
   mainInstalled.value = false;
   deps.value = [];
+  const isLatest = versionsRequest.start();
   try {
     const mc = inst.mc_version;
     const ld = inst.loader !== "vanilla" ? inst.loader : "";
@@ -69,6 +76,7 @@ async function loadAll() {
       api.projectVersions(proj.provider, proj.id, mc, ld, 0, false),
       api.listInstalledModIds(inst.id),
     ]);
+    if (!isLatest()) return;
     mainVersions.value = res.versions;
     mainVersionId.value = pickDefault(res.versions);
     installedIds.value = new Set(ids);
@@ -91,8 +99,10 @@ async function loadDeps() {
   const proj = props.project;
   const inst = props.instance;
   if (!inst) return;
+  const isLatest = depsRequest.start();
   try {
     const raw = await api.projectDependencies(proj.provider, proj.id, mainVersionId.value);
+    if (!isLatest()) return;
     // 只展示必需 / 可选前置（内嵌已打进本体，不兼容是冲突）
     const list = raw.filter(
       (d) => d.dependencyType === "required" || d.dependencyType === "optional",

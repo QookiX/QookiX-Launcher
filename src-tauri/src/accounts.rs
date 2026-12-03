@@ -28,7 +28,10 @@ pub fn effective_ms_client_id(state: &AppState) -> Result<String, String> {
     if !BUILTIN_MS_CLIENT_ID.is_empty() {
         return Ok(BUILTIN_MS_CLIENT_ID.to_string());
     }
-    Err("未配置 Microsoft Client ID：请在设置中填写，或用 MS_CLIENT_ID 环境变量重新构建".into())
+    Err(crate::error_code::tagged(
+        crate::error_code::code::MS_CLIENT_ID,
+        "未配置 Microsoft Client ID：请在设置中填写，或用 MS_CLIENT_ID 环境变量重新构建",
+    ))
 }
 
 
@@ -45,15 +48,24 @@ pub fn effective_ms_client_id(state: &AppState) -> Result<String, String> {
 pub fn create_offline(state: &AppState, username: &str, custom_uuid: Option<&str>) -> Result<Account, String> {
     let name = username.trim();
     if name.is_empty() {
-        return Err("用户名不能为空".into());
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::OFFLINE_NAME_EMPTY,
+            "用户名不能为空",
+        ));
     }
     if name.len() > 16 {
-        return Err("用户名不能超过 16 个字符".into());
+        return Err(crate::error_code::tagged(
+            crate::error_code::code::OFFLINE_NAME_LONG,
+            "用户名不能超过 16 个字符",
+        ));
     }
     let uuid = match custom_uuid.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         Some(u) => uuid::Uuid::parse_str(u)
             .map(|p| p.to_string())
-            .map_err(|_| "自定义 UUID 格式无效，请输入合法的 UUID（含连字符或无连字符的 32 位十六进制）".to_string())?,
+            .map_err(|_| crate::error_code::tagged(
+                crate::error_code::code::OFFLINE_UUID_INVALID,
+                "自定义 UUID 格式无效，请输入合法的 UUID（含连字符或无连字符的 32 位十六进制）",
+            ))?,
         None => uuid::Uuid::new_v3(&uuid::Uuid::nil(), format!("OfflinePlayer:{name}").as_bytes()).to_string(),
     };
     let account = Account::Offline {

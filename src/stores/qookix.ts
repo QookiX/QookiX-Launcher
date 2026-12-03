@@ -13,6 +13,8 @@ import i18n from "../i18n";
 import { api } from "../api";
 import { notifyError } from "../composables/notify";
 import { notifyOs } from "../utils/osNotify";
+
+let profilesRevision = 0;
 import type {
   QookixApiError,
   QookixBlock,
@@ -140,7 +142,7 @@ export const useQookixStore = defineStore("qookix", {
     /** 应用启动时调用一次：读登录态并注册后台事件 */
     async init() {
       if (this.initialized) return;
-      this.initialized = true;
+      try {
       await this.refreshStatus();
       await listen<QookixNotifications>("qookix://notifications", (e) => {
         this.mergeNotifications(e.payload);
@@ -171,6 +173,11 @@ export const useQookixStore = defineStore("qookix", {
         }
         void this.refreshStatus();
       });
+      this.initialized = true;
+      } catch {
+        // 监听注册失败不吞掉状态：下次 init() 可重试，避免推送永久缺失
+        this.initialized = false;
+      }
     },
     async refreshStatus() {
       try {
@@ -239,6 +246,7 @@ export const useQookixStore = defineStore("qookix", {
       this.invites = [];
       this.blocks = [];
       this.rooms = [];
+      this.profiles = {};
       this.unread = 0;
     },
     /** 登录后一次性拉齐首屏需要的数据 */
@@ -288,6 +296,7 @@ export const useQookixStore = defineStore("qookix", {
     },
     /** 批量拉好友绑定的 MC 账号；失败当作「都没绑定」，退回字母头像 */
     async loadProfiles() {
+      const revision = ++profilesRevision;
       const uids = this.friends.map((f) => f.user.uid);
       if (!uids.length) {
         this.profiles = {};
@@ -295,6 +304,7 @@ export const useQookixStore = defineStore("qookix", {
       }
       try {
         const r = await api.qookixUserProfiles(uids);
+        if (revision !== profilesRevision) return;
         const map: Record<number, { mc_name: string; mc_uuid: string; mc_verified: boolean }> = {};
         for (const p of r.profiles ?? []) {
           map[p.uid] = {

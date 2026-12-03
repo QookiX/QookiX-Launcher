@@ -1,4 +1,12 @@
 export default {
+  group: {
+    game: "Game",
+    mods: "Mods",
+    worlds: "Worlds",
+    folders: "Instance folders",
+    others: "Other folders",
+    settings: "Settings files",
+  },
   badgeDisabled: "Disabled",
   badgeOnline: "Online",
   badgeUnregistered: "Unregistered",

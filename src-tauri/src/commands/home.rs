@@ -39,7 +39,10 @@ pub fn home_layout_read(state: State<AppState>) -> Result<HomeLayoutInfo, String
             exists: false,
             content: String::new(),
         }),
-        Err(e) => Err(format!("读取主页布局失败: {e}")),
+        Err(e) => Err(crate::error_code::tagged(
+            crate::error_code::code::HOME_READ,
+            format!("读取主页布局失败: {e}"),
+        )),
     }
 }
 
@@ -50,8 +53,12 @@ pub fn home_layout_save(state: State<AppState>, content: String) -> Result<(), S
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }
-    crate::fsutil::atomic_write(&path, content.as_bytes())
-        .map_err(|e| format!("保存主页布局失败: {e}"))
+    crate::fsutil::atomic_write(&path, content.as_bytes()).map_err(|e| {
+        crate::error_code::tagged(
+            crate::error_code::code::HOME_SAVE,
+            format!("保存主页布局失败: {e}"),
+        )
+    })
 }
 
 /// 恢复默认：删除布局文件，下次读取时前端会重新生成模板。
@@ -60,6 +67,9 @@ pub fn home_layout_reset(state: State<AppState>) -> Result<(), String> {
     match std::fs::remove_file(layout_path(&state)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("删除主页布局失败: {e}")),
+        Err(e) => Err(crate::error_code::tagged(
+            crate::error_code::code::HOME_RESET,
+            format!("删除主页布局失败: {e}"),
+        )),
     }
 }

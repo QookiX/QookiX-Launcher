@@ -121,4 +121,15 @@ export default {
     leftRoom: "已退出房间",
     unknownPlayer: "未知玩家",
   },
+  installPhase: {
+    preparing: "正在准备核心…",
+    fetchVersion: "正在获取版本信息…",
+    done: "完成",
+    downloadCore: "正在下载服务端核心（{arg}）…",
+    downloadVanilla: "正在下载原版服务端核心…",
+    downloadInstaller: "正在下载安装器…",
+    spigotFallback: "Spigot 无预编译包，使用兼容的 Paper 核心…",
+    installFabric: "正在安装 Fabric 核心…",
+    installForge: "正在安装 Forge 核心（可能需要数分钟）…",
+  },
 };

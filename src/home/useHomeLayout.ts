@@ -1,6 +1,7 @@
 import { defineStore, storeToRefs } from "pinia";
 import { ref } from "vue";
 import { api } from "../api";
+import { apiErrorMessage } from "../utils/apiError";
 import {
   clearUserVars,
   DEFAULT_LAYOUT_SOURCE,
@@ -60,7 +61,7 @@ const useHomeLayoutStore = defineStore("homeLayout", () => {
       return true;
     } catch (e) {
       if (e instanceof HomeLayoutError) layout.value = null;
-      error.value = e instanceof HomeLayoutError ? e.message : String(e);
+      error.value = e instanceof HomeLayoutError ? e.message : apiErrorMessage(e);
       loaded = false;
       return false;
     }
