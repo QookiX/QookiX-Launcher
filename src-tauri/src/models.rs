@@ -141,6 +141,11 @@ pub struct Settings {
     /// 自定义翻译使用的模型名（如 deepseek-chat）。
     /// 定制整合包的「本机生成」复用这套配置，不再单独存一份。
     pub translate_api_model: String,
+    /// 定制整合包自动包含的基础模组档位：
+    /// 0=不加；1=配方查看+性能优化；2=再加实用工具；3=再加扩展。
+    /// 由服务端按当前 mc/loader 选版本加入，避免客户端重复装、版本冲突。
+    #[serde(default)]
+    pub wish_base_tier: i32,
     /// 新手向导是否已完成（首次启动为 false，完成后置 true）
     pub onboarding_completed: bool,
     /// 打开内容详情时自动加载正文译文（默认关，手动点「翻译」不受此限）
@@ -202,6 +207,7 @@ impl Default for Settings {
             translate_api_base: String::new(),
             translate_api_key: None,
             translate_api_model: String::new(),
+            wish_base_tier: 1,
             onboarding_completed: false,
             body_translate_auto: false,
             share_activity: true,

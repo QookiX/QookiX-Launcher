@@ -265,8 +265,7 @@ export default {
     overview: "Overview",
     developers: "Developers",
     githubHome: "GitHub profile",
-    devRole: "QookiX Launcher developer",
-    collaborator: "QookiX Launcher contributor",
+
     coopTitle: "Partnership",
     coopLead: "QookiX Launcher officially partners with",
     coopAccent: "Shimu Space",

@@ -704,6 +704,20 @@ async fn pick_java(
                 cand.version
             ));
         }
+        if cand.major > required {
+            // 手动指定的高版本不阻断（用户有权覆盖），但必须说清楚风险：
+            // 模组可以用 feature bound 限定 javaVersion，高版本会让 FML 把
+            // mod 状态判成 broken，而表层报错往往指向毫不相关的模组。
+            let _ = app.emit("launch://log", serde_json::json!({
+                "instanceId": instance.id,
+                "stream": "err",
+                "line": format!(
+                    "[警告] 所选 Java {} 主版本高于该游戏所需的 Java {}。部分模组会用 feature bound 限定 Java 版本，\
+                     高版本可能导致启动失败（且报错常常指向无关的模组），建议改用 Java {}。",
+                    cand.version, required, required
+                ),
+            }));
+        }
         return Ok(cand);
     }
 
@@ -735,14 +749,20 @@ async fn pick_java(
         }
         return Ok(j.clone());
     }
-    let best = detected
-        .iter()
-        .max_by_key(|j| j.major)
-        .ok_or_else(|| format!("NEED_DOWNLOAD:{required}"))?;
-    if best.major < required {
-        return Err(format!("NEED_DOWNLOAD:{required}"));
-    }
-    Ok(best.clone())
+    // 没有精确匹配时，不要拿更高的大版本凑合。
+    //
+    // Java 大版本之间不保证兼容，模组可以在 mods.toml 里用 feature bound 写死
+    // javaVersion 范围。实测 Cobblemon 写的是 `[21,21.999999)`，机器上只有
+    // Java 22 时：
+    //   Failed to validate feature bounds for mods: [Bound[featureName=javaVersion,
+    //     featureBound=[21,21.999999), modInfo=cobblemon ...]]
+    // FML 会把这个模组判成越界、整个 mod 状态标记 broken，之后所有的注册事件都
+    // 被 "Cowardly refusing to send event ... to a broken mod state" 拒绝，
+    // 最后表层的报错却是 "Sodium's config could not be found" —— 完全误导。
+    //
+    // 所以这里只接受精确的主版本；没有就让调用方去下载（NEED_DOWNLOAD），
+    // 而不是将就用一个更高的版本把用户送进一个查不出原因的崩溃。
+    Err(format!("NEED_DOWNLOAD:{required}"))
 }
 
 /// Redact sensitive arguments (the Minecraft access token) before logging the

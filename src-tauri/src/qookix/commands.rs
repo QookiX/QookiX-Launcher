@@ -219,7 +219,15 @@ pub async fn qookix_register_policy(state: tauri::State<'_, AppState>) -> Result
 /// 服务状态（公开）：在线、降级、今日翻译量等对外字段
 #[tauri::command]
 pub async fn qookix_service_status(state: tauri::State<'_, AppState>) -> Result<Value, ApiError> {
-    api::get_public(&state, "/public/status", Vec::new()).await
+    // 8 秒超时：这是状态探测，共享 client 默认 60 秒太久——网络卡住时
+    // 前端会一直停在「检测中…」，重试也会被拖成几分钟。
+    api::get_public_fast(
+        &state,
+        "/public/status",
+        Vec::new(),
+        std::time::Duration::from_secs(8),
+    )
+    .await
 }
 
 /// 注册（公开接口）。

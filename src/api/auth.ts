@@ -2,7 +2,6 @@ import { invoke } from "./invoke";
 import type {
   QookixRegistration,
   QookixRegisterPolicy,
-  QookixServiceStatus,
   QookixStatus,
   QookixTwoFactorChallenge,
   QookixTwoFactorSetup,
@@ -11,9 +10,6 @@ import type {
 
 export const authApi = {
   qookixStatus: () => invoke<QookixStatus>("qookix_status"),
-  /** 服务状态（公开接口，不需要登录） */
-  qookixServiceStatus: () =>
-    invoke<QookixServiceStatus>("qookix_service_status", undefined, { net: true }),
   qookixLogin: (login: string, password: string) =>
     invoke<QookixStatus | QookixTwoFactorChallenge>(
       "qookix_login",

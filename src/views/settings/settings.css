@@ -973,12 +973,10 @@
   padding: 2px 8px;
   border-radius: var(--r-xs);
 }
-.settings-view .dev-role {
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  line-height: 1.3;
-}
-/* 开发者区块：一人一行，不套卡片 */
+
+/* 开发者区块：一人一张小卡片，两列自适应。
+   之前是纵向列表，去掉职位那行后每行只剩 40px 高、右侧大片空白，
+   看起来又空又散；改成并排卡片后横向铺满，视觉上也更像「一组人」。 */
 .settings-view .about-devs-title {
   font-size: var(--fs-xs);
   font-weight: 700;
@@ -987,26 +985,38 @@
   letter-spacing: 0.3px;
 }
 .settings-view .dev-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
   margin-bottom: 18px;
 }
 .settings-view .dev-line {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  transition: border-color 0.15s, background 0.15s;
+}
+.settings-view .dev-line:hover {
+  border-color: var(--accent-35);
+  background: var(--accent-soft);
 }
 .settings-view .dev-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
 .settings-view .dev-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .settings-view .dev-avatar {
   width: 40px;
@@ -1020,6 +1030,12 @@
   font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text-1);
+  /* 名字占据中间剩余空间，GitHub 按钮自然贴到卡片右侧 */
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings-view .dev-github-btn {
   display: inline-flex;
@@ -1592,40 +1608,6 @@
   font-size: var(--fs-2xs);
   color: var(--text-2);
   text-align: center;
-}
-/* 服务状态卡片 */
-.settings-view .about-status-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.settings-view .svc-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.settings-view .svc-dot {
-  width: 9px;
-  height: 9px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-.settings-view .svc-dot.ok {
-  background: var(--success, #4ec9a0);
-  box-shadow: 0 0 0 3px rgba(78, 201, 160, 0.15);
-}
-.settings-view .svc-dot.warn {
-  background: var(--accent, #e89a4b);
-}
-.settings-view .svc-dot.bad {
-  background: var(--danger, #e5534b);
-}
-.settings-view .svc-text {
-  margin-right: auto;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-1);
 }
 /* 账号页：第三方账号列表（QookiX / 拾木 / GitHub） */
 .settings-view .acct-list {

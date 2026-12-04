@@ -123,10 +123,29 @@ async fn send_raw(
     body: Option<&Value>,
     token: Option<&str>,
 ) -> Result<Value, ApiError> {
+    send_raw_timed(state, method, path, query, body, token, None).await
+}
+
+/// 与 [`send_raw`] 相同，但可单次覆盖超时。
+///
+/// 共享 client 的总超时是 60 秒，对「状态探测」这类请求太久了——网络卡住时
+/// 用户会盯着「检测中…」干等一分钟。探测类接口传 8 秒即可。
+async fn send_raw_timed(
+    state: &AppState,
+    method: reqwest::Method,
+    path: &str,
+    query: &[(String, String)],
+    body: Option<&Value>,
+    token: Option<&str>,
+    timeout: Option<std::time::Duration>,
+) -> Result<Value, ApiError> {
     let mut req = state
         .client
         .request(method, format!("{BASE}{path}"))
         .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(d) = timeout {
+        req = req.timeout(d);
+    }
     if !query.is_empty() {
         req = req.query(query);
     }
@@ -161,6 +180,16 @@ pub async fn get_public(
     query: Vec<(String, String)>,
 ) -> Result<Value, ApiError> {
     send_raw(state, reqwest::Method::GET, path, &query, None, None).await
+}
+
+/// 公开 GET，带短超时。给「状态探测」用：失败要快，别让 UI 干等。
+pub async fn get_public_fast(
+    state: &AppState,
+    path: &str,
+    query: Vec<(String, String)>,
+    timeout: std::time::Duration,
+) -> Result<Value, ApiError> {
+    send_raw_timed(state, reqwest::Method::GET, path, &query, None, None, Some(timeout)).await
 }
 
 /// 可选鉴权：已登录且能拿到有效 access token 时返回，否则 None。

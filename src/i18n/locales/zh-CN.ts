@@ -44,6 +44,7 @@ import shimuZh from "./_fragments/shimu.zh";
 import qookixZh from "./_fragments/qookix.zh";
 import frpZh from "./_fragments/frp.zh";
 import seedMapZh from "./_fragments/seedMap.zh";
+import wishZh from "./_fragments/wish.zh";
 import settingsZh from "./_fragments/settings.zh";
 import nbtZh from "./_fragments/nbt.zh";
 import keybind from "./_fragments/keybind.zh";
@@ -227,6 +228,7 @@ export default {
   ...qookixZh,
   ...frpZh,
   ...seedMapZh,
+  ...wishZh,
   keybind,
   timemachine,
   // NBT 存档编辑器的文案（独立命名空间，键都写成 nbt.xxx）

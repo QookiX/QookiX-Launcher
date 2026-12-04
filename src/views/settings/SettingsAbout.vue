@@ -34,8 +34,6 @@ import DiagnosticsDialog from "../../components/DiagnosticsDialog.vue";
 import { useI18n } from "vue-i18n";
 import { version as appVersion } from "../../../package.json";
 
-import { api } from "../../api";
-import type { QookixServiceStatus } from "../../types";
 import SettingsUpdateDialog from "./SettingsUpdateDialog.vue";
 
 const props = defineProps<{ changelogRevision: number }>();
@@ -169,48 +167,6 @@ const aboutDeps: Record<
   ],
 };
 
-// ---- 服务状态（公开接口，不需要登录）----
-const svcStatus = ref<QookixServiceStatus | null>(null);
-const svcLoading = ref(false);
-const svcState = computed<"ok" | "warn" | "bad" | "unknown">(() => {
-  const s = svcStatus.value;
-  if (!s) return "unknown";
-  if (s.online === false) return "bad";
-  return s.state === "degraded" ? "warn" : "ok";
-});
-const svcText = computed(() => {
-  const s = svcStatus.value;
-  if (!s) return t("qookix.serviceStatus.unknown");
-  if (s.online === false) return t("qookix.serviceStatus.unknown");
-  return s.state === "degraded"
-    ? t("qookix.serviceStatus.degraded")
-    : t("qookix.serviceStatus.operational");
-});
-const svcDetail = computed(() => {
-  const s = svcStatus.value;
-  if (!s) return "";
-  const parts: string[] = [s.worker?.running ? t("qookix.serviceStatus.workerOn") : t("qookix.serviceStatus.workerOff")];
-  const chars = s.today?.chars ?? 0;
-  const mods = s.today?.mods ?? 0;
-  if (chars > 0 || mods > 0) {
-    parts.push(t("qookix.serviceStatus.today", { chars: chars.toLocaleString(), mods }));
-  }
-  return parts.join(" · ");
-});
-
-async function loadServiceStatus() {
-  if (svcLoading.value) return;
-  svcLoading.value = true;
-  try {
-    svcStatus.value = await api.qookixServiceStatus();
-  } catch {
-    svcStatus.value = null;
-  } finally {
-    svcLoading.value = false;
-  }
-}
-onMounted(loadServiceStatus);
-
 onMounted(loadChangelog);
 watch(() => props.changelogRevision, loadChangelog);
 </script>
@@ -244,7 +200,6 @@ watch(() => props.changelogRevision, loadChangelog);
                     {{ t("settings.about.githubHome") }}
                   </n-tooltip>
                 </div>
-                <span class="dev-role">{{ t("settings.about.devRole") }}</span>
               </div>
             </div>
             <div class="dev-line">
@@ -261,7 +216,6 @@ watch(() => props.changelogRevision, loadChangelog);
                     {{ t("settings.about.githubHome") }}
                   </n-tooltip>
                 </div>
-                <span class="dev-role">{{ t("settings.about.collaborator") }}</span>
               </div>
             </div>
           </div>
@@ -304,17 +258,6 @@ watch(() => props.changelogRevision, loadChangelog);
               </button>
             </div>
           </div>
-        </div>
-        <div class="card glass about-status-card" id="about-service-status">
-          <h3>{{ t("qookix.serviceStatus.title") }}</h3>
-          <div class="svc-row">
-            <span class="svc-dot" :class="svcState"></span>
-            <span class="svc-text">{{ svcText }}</span>
-            <button class="mini-btn" :disabled="svcLoading" @click="loadServiceStatus">
-              {{ t("qookix.serviceStatus.refresh") }}
-            </button>
-          </div>
-          <p v-if="svcDetail" class="license-text">{{ svcDetail }}</p>
         </div>
         <div class="card glass about-coop-card" id="about-coop">
           <h3>{{ t("settings.about.coopTitle") }}</h3>

@@ -3,11 +3,14 @@ import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { useRouter, useRoute } from "vue-router";
+import { useI18n } from "vue-i18n";
 import { NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect } from "naive-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { suppressCrashDialog } from "../composables/crashDialog";
+
+const { t } = useI18n();
 
 interface WishMod {
   platform: string;
@@ -23,14 +26,14 @@ interface WishMod {
 }
 
 const GROUP_ORDER = ["core", "addon", "theme", "util", "infra", "optimize", "dep"];
-const GROUP_LABELS: Record<string, string> = {
-  core: "玩法核心",
-  addon: "玩法扩展",
-  theme: "配套模组",
-  util: "实用工具",
-  infra: "配方查看",
-  optimize: "性能优化",
-  dep: "必需前置",
+const GROUP_LABEL_KEYS: Record<string, string> = {
+  core: "wish.groupCore",
+  addon: "wish.groupAddon",
+  theme: "wish.groupTheme",
+  util: "wish.groupUtil",
+  infra: "wish.groupInfra",
+  optimize: "wish.groupOptimize",
+  dep: "wish.groupDep",
 };
 
 interface WishPack {
@@ -87,7 +90,7 @@ function saveSession() {
       chatMessages: chatMessages.value, fixLog: fixLog.value,
       historyId: currentHistoryId.value, createdAt: currentCreatedAt.value,
       instance: currentInst.value, phase: phase.value, refineReply: refineReply.value,
-      autoFix: autoFix.value, chatOpen: chatOpen.value,
+      autoFix: autoFix.value,
       chatBusy: chatBusy.value, pendingQuestion: pendingQuestion.value,
       clarifyEnabled: clarifyEnabled.value, maxClarify: maxClarify.value,
       askedClarify: askedClarify.value, clarifyNotes: clarifyNotes.value,
@@ -114,10 +117,7 @@ function restoreSession() {
     phase.value = s.phase || "";
     refineReply.value = s.refineReply || "";
     if (typeof s.autoFix === "boolean") autoFix.value = s.autoFix;
-    if (typeof s.chatOpen === "boolean") {
-      chatOpen.value = s.chatOpen;
-      layoutCollapsed.value = !s.chatOpen;
-    }
+    // chatOpen 不恢复：每次进来都保持展开（见上方 ref 初始化处的说明）
     if (typeof s.chatBusy === "boolean") chatBusy.value = s.chatBusy;
     pendingQuestion.value = s.pendingQuestion || "";
     if (typeof s.clarifyEnabled === "boolean") clarifyEnabled.value = s.clarifyEnabled;
@@ -187,7 +187,7 @@ const modGroups = computed(() => {
   }
   return GROUP_ORDER.filter((g) => map.has(g)).map((g) => ({
     key: g,
-    label: GROUP_LABELS[g] || g,
+    label: GROUP_LABEL_KEYS[g] ? t(GROUP_LABEL_KEYS[g]) : g,
     mods: map.get(g)!,
   }));
 });
@@ -211,6 +211,9 @@ const fixLog = ref<string[]>([]);
 const removedTotal = ref(0);
 const currentInst = ref<{ id: string } | null>(null);
 
+// 每次进入这个页面都展开对话栏，不记上次的收起状态。
+// 之前从 localStorage 恢复的话，会先按默认值渲染出对话栏、再读到 false 隐藏，
+// 窗口较窄时对话栏是 position:fixed 浮层，看起来就是"闪一下然后消失"。
 const chatOpen = ref(true);
 // 网格列的收起要等对话栏淡出动画结束后再做：否则 aside 还在 DOM 里
 // 就被挤到第二行，看起来就是"闪一下"。展开时反过来，先撑开列再淡入。
@@ -418,7 +421,7 @@ async function pruneUnavailableMods(p: WishPack, mcVer: string, ld: string): Pro
   p.mods = kept;
   if (dropped.length) {
     p.warnings = [...(p.warnings || []),
-      `已剔除 ${dropped.length} 个在 ${mcVer} / ${ld} 下装不了的模组：${dropped.join("、")}`];
+      t("wish.prunedMods", { n: dropped.length, mc: mcVer, loader: ld, list: dropped.join("、") })];
   }
   return dropped;
 }
@@ -533,7 +536,14 @@ async function alignModVersions(
       seen.add(key);
       const slug = slugForModId(b.modId, mods);
       if (!slug) {
-        log.push(`⚠ ${b.requiredBy} 要求 ${b.modId} ${b.requirement}，当前 ${b.have}，清单里没有这一项，需手动处理`);
+        log.push(
+          t("wish.versionMissingItem", {
+            by: b.requiredBy,
+            mod: b.modId,
+            req: b.requirement,
+            have: b.have,
+          }),
+        );
         continue;
       }
       const res = await api.projectVersions("modrinth", slug, mcVer, ld, 0, false);
@@ -545,12 +555,27 @@ async function alignModVersions(
         );
       const pick = cands[0];
       if (!pick) {
-        log.push(`⚠ ${b.requiredBy} 要求 ${b.modId} ${b.requirement}，但找不到满足范围的版本（当前 ${b.have}）`);
+        log.push(
+          t("wish.versionNoMatch", {
+            by: b.requiredBy,
+            mod: b.modId,
+            req: b.requirement,
+            have: b.have,
+          }),
+        );
         continue;
       }
       if (verCmp(String(pick.version_number || ""), b.have) <= 0) continue;
       await api.installContent(instId, "modrinth", slug, pick.id, "mod");
-      log.push(`↑ ${b.modId} ${b.have} → ${pick.version_number}（${b.requiredBy} 要求 ${b.requirement}）`);
+      log.push(
+        t("wish.versionUpgrade", {
+          mod: b.modId,
+          have: b.have,
+          next: pick.version_number,
+          by: b.requiredBy,
+          req: b.requirement,
+        }),
+      );
       changed = true;
     }
     if (!changed) return log;
@@ -577,12 +602,20 @@ function toggle(m: WishMod) {
 // 服务端每天给 50 次机会（失败不计，只有生成成功才 +1）；白名单账号不限次。
 const quota = ref<{ used: number; limit: number; unlimited: boolean } | null>(null);
 
+// 对话输入框的占位符按当前状态切换（本地模式 / 澄清提问 / 已有清单 / 空工作区）
+const chatPlaceholder = computed(() => {
+  if (ownModel.value) return t("wish.chatPlaceholderLocal");
+  if (pendingAsk.value) return t("wish.chatPlaceholderAsk");
+  if (pack.value) return t("wish.chatPlaceholderWithPack");
+  return t("wish.chatPlaceholderNoPack");
+});
+
 const quotaText = computed(() => {
   const q = quota.value;
-  if (!q) return "每个自然日 50 次生成机会。";
-  if (q.unlimited) return `今日已生成 ${q.used} 次（你的账号不限次数）。`;
+  if (!q) return t("wish.quotaDefault");
+  if (q.unlimited) return t("wish.quotaUnlimited", { n: q.used });
   const left = Math.max(0, q.limit - q.used);
-  return `今日剩余 ${left} / ${q.limit} 次。`;
+  return t("wish.quotaLeft", { left, limit: q.limit });
 });
 
 async function loadQuota() {
@@ -602,6 +635,26 @@ const ownModel = ref(false);
 const llmReady = ref(false);
 const llmLabel = ref("");
 
+// ---- 基础模组档位 ----
+// 0=不加；1=配方查看+性能优化；2=再加实用工具；3=再加扩展。
+// 实际模组由服务端按当前 mc/loader 选版本加入，客户端只传档位，
+// 避免两端各装一遍导致同模组不同版本共存。
+const baseTier = ref(1);
+const baseTierOptions = computed(() => [
+  { label: t("wish.tierNone"), value: 0 },
+  { label: t("wish.tierBasic"), value: 1 },
+  { label: t("wish.tierTools"), value: 2 },
+  { label: t("wish.tierAll"), value: 3 },
+]);
+
+async function saveBaseTier(v: number) {
+  try {
+    await api.setSettings({ wish_base_tier: v });
+  } catch {
+    // 保存失败只影响下次生成，不阻断当前操作
+  }
+}
+
 // 跳到设置页并定位到「翻译与 AI 模型」那张卡片
 function openTranslateSettings() {
   router.push({ path: "/settings", query: { tab: "content", card: "content-translate" } });
@@ -615,6 +668,8 @@ async function loadLlmInfo() {
     const model = String(s.translate_api_model || "");
     llmReady.value = custom && !!base && !!model && !!s.translate_api_key_set;
     llmLabel.value = llmReady.value ? [base, model].filter(Boolean).join(" · ") : "";
+    const tier = Number(s.wish_base_tier);
+    if (Number.isFinite(tier)) baseTier.value = Math.min(3, Math.max(0, tier));
     // 配置被撤销时自动退出本地模式，避免点生成才报错
     if (!llmReady.value) ownModel.value = false;
   } catch {
@@ -695,38 +750,38 @@ async function applyRefineInstruction(instruction: string): Promise<string> {
 // 聊天框统一入口：把自然语言映射到左侧按钮动作。返回 true 表示已处理。
 async function handleChatAction(text: string): Promise<string> {
   if (!pack.value) return "";
-  const t = text.trim();
-  if (/取消(安装|下载|任务)?|停下|停止安装/.test(t)) {
+  const cmd = text.trim();
+  if (/取消(安装|下载|任务)?|停下|停止安装/.test(cmd)) {
     cancelInstallFlow();
-    return "已发送取消指令。";
+    return t("wish.cancelSent");
   }
-  if (/打开(实例|详情|游戏目录)|看实例/.test(t) && currentInst.value?.id) {
+  if (/打开(实例|详情|游戏目录)|看实例/.test(cmd) && currentInst.value?.id) {
     openInstance();
-    return "正在打开实例详情…";
+    return t("wish.openingInstance");
   }
-  if (/(继续|再)(自动)?(修|检查|诊断)|重新检查|接着修/.test(t) && currentInst.value?.id) {
+  if (/(继续|再)(自动)?(修|检查|诊断)|重新检查|接着修/.test(cmd) && currentInst.value?.id) {
     if (!verifying.value) await verifyAndFix(currentInst.value, true);
-    return verifying.value ? "已开始继续自动修复，记录会持续更新在左侧。" : "正在自动修复中，请稍候。";
+    return verifying.value ? t("wish.fixStarted") : t("wish.fixRunning");
   }
-  if (/(创建实例|安装|装一下|装上|开始装)/.test(t) && !installing.value) {
+  if (/(创建实例|安装|装一下|装上|开始装)/.test(cmd) && !installing.value) {
     void install();
-    return "开始创建实例并安装，进度显示在左侧。";
+    return t("wish.installStarted");
   }
-  if (/新建|重置|清空清单|重新开始/.test(t)) {
+  if (/新建|重置|清空清单|重新开始/.test(cmd)) {
     resetWorkspace();
-    return "已新建空白工作区。";
+    return t("wish.workspaceReset");
   }
-  if (/历史|记录/.test(t)) {
+  if (/历史|记录/.test(cmd)) {
     historyOpen.value = true;
-    return "已打开历史记录。";
+    return t("wish.historyOpened");
   }
-  if (/(关闭|不要|禁用|取消).{0,4}(自动检查|自动修复)|(自动检查|自动修复).{0,4}(关掉|关闭|不要)/.test(t)) {
+  if (/(关闭|不要|禁用|取消).{0,4}(自动检查|自动修复)|(自动检查|自动修复).{0,4}(关掉|关闭|不要)/.test(cmd)) {
     autoFix.value = false;
-    return "已关闭装完自动检查。";
+    return t("wish.autoFixOff");
   }
-  if (/(开启|打开|启用|要).{0,4}(自动检查|自动修复)/.test(t)) {
+  if (/(开启|打开|启用|要).{0,4}(自动检查|自动修复)/.test(cmd)) {
     autoFix.value = true;
-    return "已开启装完自动检查。";
+    return t("wish.autoFixOn");
   }
   return "";
 }
@@ -763,10 +818,13 @@ async function generateWithTrace(finalPrompt: string) {
     const trace = (p.steps || []).map((s, i) => `${i + 1}. ${s}`).join("\n");
     chatMessages.value.push({
       role: "assistant",
-      content: `已生成清单，左侧同步显示。\n\n执行轨迹：\n${trace}\n\n共 ${p.mods.length} 个模组。`,
+      content: t("wish.genDone", { trace, n: p.mods.length }),
     });
   } else {
-    chatMessages.value.push({ role: "assistant", content: `生成失败：${errorMsg.value || "未知错误"}` });
+    chatMessages.value.push({
+        role: "assistant",
+        content: t("wish.genFailed", { msg: errorMsg.value || t("wish.unknownError") }),
+      });
   }
 }
 
@@ -788,10 +846,12 @@ async function runClarifyOrGenerate() {
       askedClarify.value += 1;
       pendingAsk.value = {
         question: ask.question,
-        options: ask.options?.length ? ask.options : ["轻量稳定", "内容丰富", "折中"],
+        options: ask.options?.length
+        ? ask.options
+        : [t("wish.clarifyOption1"), t("wish.clarifyOption2"), t("wish.clarifyOption3")],
         allow_free: ask.allow_free !== false,
       };
-      chatMessages.value.push({ role: "assistant", content: `想先确认一下：${ask.question}` });
+      chatMessages.value.push({ role: "assistant", content: t("wish.clarifyConfirm", { q: ask.question }) });
       saveSession();
       return;
     }
@@ -812,7 +872,10 @@ async function answerClarify(answer: string, alreadyPushed = false) {
   try {
     await runClarifyOrGenerate();
   } catch (e) {
-    chatMessages.value.push({ role: "assistant", content: `澄清失败：${String(e).slice(0, 140)}` });
+    chatMessages.value.push({
+        role: "assistant",
+        content: t("wish.clarifyFailed", { msg: String(e).slice(0, 140) }),
+      });
   } finally {
     chatBusy.value = false;
     pendingQuestion.value = "";
@@ -851,7 +914,7 @@ async function chatSend(override?: string) {
       const reply = await applyRefineInstruction(question);
       chatMessages.value.push({
         role: "assistant",
-        content: reply ? `已按你的要求修改清单。\n\n${reply}` : "清单已按要求更新。",
+        content: reply ? t("wish.refineDone", { reply }) : t("wish.refineDoneNoReply"),
       });
     } else {
       const history = chatMessages.value.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: m.content }));
@@ -864,12 +927,12 @@ async function chatSend(override?: string) {
       });
       // 模型偶尔会幻觉"已调用工具/已修改"，它是只读的，拦截掉避免误导
       const clean = /已(调用|执行|修改|添加|删除|完成)/.test(answer)
-        ? "我只是问答助手，不会直接改清单。你可以直接说「帮我加/删某个模组」，我会执行修改。"
+        ? t("wish.chatOnlyAssistant")
         : answer;
       chatMessages.value.push({ role: "assistant", content: clean });
     }
   } catch (e) {
-    chatMessages.value.push({ role: "assistant", content: `出错：${String(e).slice(0, 140)}` });
+    chatMessages.value.push({ role: "assistant", content: t("wish.errorPrefix", { msg: String(e).slice(0, 140) }) });
   } finally {
     chatBusy.value = false;
     pendingQuestion.value = "";
@@ -1056,7 +1119,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
       const unExit = await listen<any>("launch://exit", (e) => {
         if (e.payload?.instanceId !== id) return;
         const code = e.payload.code;
-        finish(code === 0 ? null : { label: `游戏非正常退出（退出码 ${code}）` });
+        finish(code === 0 ? null : { label: t("wish.launchExitAbnormal", { code }) });
       });
       const unCrash = await listen<any>("launch://crash", (e) => {
         if (e.payload?.instanceId !== id) return;
@@ -1064,7 +1127,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
         // 把崩溃原因和摘录带出来，直接显示在自动检查记录里
         const parts = [p.reason, p.advice, p.excerpt].filter(Boolean).map(String);
         finish({
-          label: p.title || "检测到崩溃",
+          label: p.title || t("wish.crashDetected"),
           detail: parts.join("\n").slice(0, 3000),
         });
       });
@@ -1084,7 +1147,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
           const { fatal } = scanLaunchLog(added);
           if (fatal) {
             await invoke("stop_game").catch(() => {});
-            finish({ label: `启动失败：${fatal}`, detail: extractErrorExcerpt(added) });
+            finish({ label: t("wish.launchFailed", { msg: fatal }), detail: extractErrorExcerpt(added) });
             return;
           }
         } catch {}
@@ -1093,7 +1156,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
       try {
         await api.launchInstance(id);
       } catch (e) {
-        finish({ label: `启动失败：${String(e).slice(0, 100)}` });
+        finish({ label: t("wish.launchFailed", { msg: String(e).slice(0, 100) }) });
       }
 
       // 轮询日志：发现致命错误就主动结束进程并立刻进入修复，不必等用户手动关窗口；
@@ -1119,7 +1182,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
                 if (againHit.fatal) {
                   await invoke("stop_game").catch(() => {});
                   finish({
-                    label: `启动失败：${againHit.fatal}`,
+                    label: t("wish.launchFailed", { msg: againHit.fatal }),
                     detail: extractErrorExcerpt(tail),
                   });
                   return;
@@ -1132,7 +1195,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
           if (fatal) {
             // FML 的错误界面不会自己退出，这里替用户点「退出游戏」
             await invoke("stop_game").catch(() => {});
-            finish({ label: `启动失败：${fatal}`, detail: extractErrorExcerpt(added) });
+            finish({ label: t("wish.launchFailed", { msg: fatal }), detail: extractErrorExcerpt(added) });
           }
         } catch {
           // 单次读取失败忽略，下一轮继续
@@ -1175,46 +1238,85 @@ function normalizeDepName(raw: string): string {
 // AI 说"需要补前置"时真的装上：把 AI 给的名字规范化成 slug，按当前 mc/loader 查版本再安装。
 async function installMissingDeps(inst: { id: string }, names: string[], mcVer: string, ld: string) {
   let added = 0;
-  for (const raw of names) {
-    // 加载器本体版本不是模组，不能当前置装
-    if (/^(neo)?forge(\s|$)/i.test(raw.trim())) {
-      fixLog.value.push(`前置 ${raw}：这是加载器版本要求，需要更新 NeoForge 本体，跳过`);
-      continue;
-    }
-    const slug = normalizeDepName(raw);
-    if (!slug) continue;
-    // 桥接层/光影/跨生态前置一律不自动补：补进去只会把加载器搞坏。
-    if (!depLoaderSafe(slug, ld) || WISH_NEVER_ADD.has(slug)) {
-      fixLog.value.push(`前置 ${raw}：与 ${ld} 生态冲突或不该自动安装，跳过`);
-      continue;
-    }
-    let projectId = slug;
-    try {
-      let res = await api.projectVersions("modrinth", projectId, mcVer, ld, 0, false);
-      // 直查 slug 失败：按名字搜索，取第一个命中再试
-      if (!(res.versions || []).length) {
-        const q = slug.replace(/-/g, " ");
-        const found = await api.browse("modrinth", q, "mod", "", 0, mcVer, ld, undefined, 5);
-        const hit = (found.hits || []).find((h) => h.provider === "modrinth");
-        if (!hit) {
-          fixLog.value.push(`前置 ${raw}：搜索不到对应模组，跳过`);
-          continue;
-        }
-        projectId = hit.id || hit.slug;
-        res = await api.projectVersions("modrinth", projectId, mcVer, ld, 0, false);
-      }
-      const v = pickCompatibleVersion(res.versions || [], ld);
-      if (!v) {
-        fixLog.value.push(`前置 ${raw}：没有适配 ${mcVer} / ${ld} 的版本，跳过`);
+  const handled = new Set<string>();
+  // 并发装：崩溃修复时可能一次要补好几个前置，串行会让每轮修复多等十几秒。
+  // 结果统计用增量变量，fixLog 的顺序不保证——反正只是给人看的。
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const i = cursor++;
+      if (i >= names.length) return;
+      const raw = names[i];
+      // 加载器本体版本不是模组，不能当前置装
+      if (/^(neo)?forge(\s|$)/i.test(raw.trim())) {
+        fixLog.value.push(t("wish.depLoaderVersion", { name: raw }));
         continue;
       }
-      await api.installContent(inst.id, "modrinth", projectId, v.id, "mod");
-      added += 1;
-      fixLog.value.push(`已补前置：${raw}`);
-    } catch {
-      fixLog.value.push(`前置 ${raw}：自动安装失败，请手动安装`);
+      const slug = normalizeDepName(raw);
+      if (!slug || handled.has(slug)) continue;
+      handled.add(slug);
+      // 桥接层/光影/跨生态前置一律不自动补：补进去只会把加载器搞坏。
+      if (!depLoaderSafe(slug, ld) || WISH_NEVER_ADD.has(slug)) {
+        fixLog.value.push(t("wish.depEcoConflict", { name: raw, loader: ld }));
+        continue;
+      }
+      let projectId = slug;
+      try {
+        let res = await api.projectVersions("modrinth", projectId, mcVer, ld, 0, false);
+        // 直查 slug 失败：按名字搜索，取第一个命中再试
+        if (!(res.versions || []).length) {
+          const q = slug.replace(/-/g, " ");
+          const found = await api.browse("modrinth", q, "mod", "", 0, mcVer, ld, undefined, 5);
+          const hit = (found.hits || []).find((h) => h.provider === "modrinth");
+          if (!hit) {
+            fixLog.value.push(t("wish.depNotFound", { name: raw }));
+            continue;
+          }
+          projectId = hit.id || hit.slug;
+          res = await api.projectVersions("modrinth", projectId, mcVer, ld, 0, false);
+        }
+        const v = pickCompatibleVersion(res.versions || [], ld);
+        if (!v) {
+          fixLog.value.push(t("wish.depNoVersion", { name: raw, mc: mcVer, loader: ld }));
+          continue;
+        }
+        // 已装旧版也要升级：崩溃日志说「requires moonlight 2.38 or above,
+        // currently 2.22」时，模组已经在 mods 里了，只检查"有没有"会跳过，
+        // 结果每次修复都以为补过了，重启还是崩在同一行。
+        let existing: any = null;
+        try {
+          const installed = await api.listContent(inst.id, "mod");
+          for (const it of installed.items || []) {
+            if (!it.exists) continue;
+            const rec = it.record;
+            if (String(rec.slug || "").toLowerCase() === slug ||
+                String(rec.project_id || "").toLowerCase() === String(projectId).toLowerCase()) {
+              existing = rec;
+              break;
+            }
+          }
+        } catch {}
+        if (existing?.version_id === v.id) {
+          fixLog.value.push(t("wish.depLatest", { name: raw, ver: v.version_number || v.name || "" }));
+          continue;
+        }
+        await api.installContent(inst.id, "modrinth", projectId, v.id, "mod");
+        added += 1;
+        fixLog.value.push(existing
+          ? t("wish.depUpgraded", {
+            name: raw,
+            from: existing.version || existing.name || "old",
+            to: v.version_number || v.name || "new",
+          })
+          : t("wish.depAdded", { name: raw }));
+      } catch {
+        fixLog.value.push(t("wish.depInstallFailed", { name: raw }));
+      }
     }
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(4, names.length) }, () => worker()),
+  );
   return added;
 }
 
@@ -1259,7 +1361,10 @@ async function removeDependentsOfMissingDeps(
     if (!candidates.some((c) => parents.has(c))) continue;
     await api.uninstallContent(inst.id, "mod", rec.filename);
     fixLog.value.push(
-      `移除：${rec.cn_name || rec.name || rec.filename}（它要求的前置 ${[...wanted].join("、")} 在该版本下不存在）`,
+      t("wish.depRemovedWithParent", {
+        name: rec.cn_name || rec.name || rec.filename,
+        deps: [...wanted].join("、"),
+      }),
     );
     removed += 1;
   }
@@ -1267,7 +1372,7 @@ async function removeDependentsOfMissingDeps(
 }
 
 async function applyFix(inst: { id: string }): Promise<boolean> {
-  phase.value = "分析崩溃原因";
+  phase.value = t("wish.analyzingCrash");
   try {
     const logs = await api.crashAnalysis(inst.id);
     let diag: any = null;
@@ -1320,17 +1425,17 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
             const v = pickCompatibleVersion(res.versions || [], ld);
             if (v) {
               await api.installContent(inst.id, s.platform, s.id, v.id, "mod");
-              fixLog.value.push(`JPMS 冲突：已把测试版 ${s.name} 换成正式版 ${v.version_number || v.id}`);
+              fixLog.value.push(t("wish.jpmsSwapped", { name: s.name, ver: v.version_number || v.id }));
             } else {
-              fixLog.value.push(`JPMS 冲突：已移除测试版 ${s.name}，未找到可替换的正式版`);
+              fixLog.value.push(t("wish.jpmsRemoved", { name: s.name }));
             }
           } catch (e) {
-            fixLog.value.push(`JPMS 冲突：处理 ${s.name} 失败 ${String(e).slice(0, 60)}`);
+            fixLog.value.push(t("wish.jpmsFailed", { name: s.name, msg: String(e).slice(0, 60) }));
           }
         }
         return true;
       }
-      fixLog.value.push("JPMS 冲突：已识别但未找到可安全替换的测试版模组，未做改动");
+      fixLog.value.push(t("wish.jpmsNoSafe"));
       return false;
     }
 
@@ -1339,7 +1444,7 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
       mc: pack.value?.mc || mc.value,
       loader: pack.value?.loader || loader.value,
       crash: {
-        title: diag?.title || "启动崩溃",
+        title: diag?.title || t("wish.launchCrashTitle"),
         causes: (diag?.causes || []).map((c: any) => c.title),
         affected_mods: diag?.affected_mods || [],
         log_tail: [
@@ -1352,59 +1457,59 @@ async function applyFix(inst: { id: string }): Promise<boolean> {
       session_id: ensureWishSession(),
     });
     const strategy = fix.strategy || "none";
-    fixLog.value.push(`分析（${strategy}）：${fix.explanation || "无说明"}`);
+    fixLog.value.push(t("wish.fixAnalyzed", { strategy, text: fix.explanation || t("wish.fixNoExplanation") }));
 
     // 缺前置：自动装上并重启验证；绝不删模组，避免把整合包删空
     if (strategy === "add_dependencies" || strategy === "none") {
       if (fix.add?.length) {
-        fixLog.value.push(`AI 建议补充前置：${fix.add.join("、")}`);
+        fixLog.value.push(t("wish.fixSuggestAdd", { list: fix.add.join("、") }));
         const n = await installMissingDeps(inst, fix.add, pack.value?.mc || mc.value, pack.value?.loader || loader.value);
         if (n > 0) {
-          fixLog.value.push(`已自动补装 ${n} 个前置，准备重新启动验证`);
+          fixLog.value.push(t("wish.fixAddedDeps", { n }));
           return true;
         }
         // 一个都没补上：说明这些前置在该版本/加载器下根本不存在，再补也没用。
         // 这时删掉依赖它们的模组，否则会一直崩在同一行。
-        fixLog.value.push("前置自动安装失败，改为移除依赖它的模组");
+        fixLog.value.push(t("wish.fixAddDepsFailed"));
         const removed = await removeDependentsOfMissingDeps(inst, diagTail, fix.add);
         if (removed > 0) {
-          fixLog.value.push(`已移除 ${removed} 个依赖缺失前置的模组，准备重新启动验证`);
+          fixLog.value.push(t("wish.fixRemovedDeps", { n: removed }));
           return true;
         }
-        fixLog.value.push("也没找到依赖该前置的模组，请手动排查");
+        fixLog.value.push(t("wish.fixNoDependents"));
       } else {
-        fixLog.value.push("未执行任何删除，请查看右侧对话或日志");
+        fixLog.value.push(t("wish.fixNothingDone"));
       }
       return false;
     }
 
     const remaining = Math.max(0, 3 - removedTotal.value);
     if (remaining === 0) {
-      fixLog.value.push("已累计删除 3 个模组仍未解决，停止自动删除，请手动排查");
+      fixLog.value.push(t("wish.fixTooManyRemoved"));
       return false;
     }
     const perRound = strategy === "remove_conflict" ? 1 : 5;
     let removed = 0;
     for (const r of fix.remove.slice(0, Math.min(perRound, remaining))) {
       if (r.required) {
-        fixLog.value.push(`跳过必含模组：${r.name}`);
+        fixLog.value.push(t("wish.fixSkipRequired", { name: r.name }));
         continue;
       }
       const hit = installed.find((i) => i.platform === r.platform && i.id === r.id);
       if (hit) {
         await api.uninstallContent(inst.id, "mod", hit.filename);
         removed += 1;
-        fixLog.value.push(`移除：${hit.name}`);
+        fixLog.value.push(t("wish.fixRemoved", { name: hit.name }));
       }
     }
     removedTotal.value += removed;
     if (fix.add?.length) {
       await installMissingDeps(inst, fix.add, pack.value?.mc || mc.value, pack.value?.loader || loader.value);
     }
-    if (!removed) fixLog.value.push("没有可安全移除的模组，停止自动修复");
+    if (!removed) fixLog.value.push(t("wish.fixNoSafeRemoval"));
     return removed > 0;
   } catch (e) {
-    fixLog.value.push(`修复失败：${String(e).slice(0, 140)}`);
+    fixLog.value.push(t("wish.fixFailed", { msg: String(e).slice(0, 140) }));
     return false;
   }
 }
@@ -1421,12 +1526,12 @@ async function verifyAndFix(inst: { id: string }, append = false) {
   try {
     const MAX_ROUNDS = 3;
     for (let round = 1; round <= MAX_ROUNDS; round++) {
-      phase.value = `第 ${round} 次启动检查`;
-      fixLog.value.push(`▶ 第 ${round} 次启动，等待最多 90 秒…`);
+      phase.value = t("wish.checkRound", { n: round });
+      fixLog.value.push(t("wish.checkLaunching", { n: round }));
       const crash = await launchAndWatch(inst.id);
       if (!crash) {
-        phase.value = "启动正常";
-        fixLog.value.push("✓ 游戏已正常启动，自动检查结束");
+        phase.value = t("wish.launchOk");
+        fixLog.value.push(t("wish.launchOkLog"));
         return;
       }
       fixLog.value.push(`✗ ${crash.label}`);
@@ -1444,14 +1549,14 @@ async function verifyAndFix(inst: { id: string }, append = false) {
           fixLog.value.push(`    ${line.slice(0, 300)}`);
         }
       } else {
-        fixLog.value.push("    （未捕获到具体错误，请到实例详情页查看日志）");
+        fixLog.value.push(t("wish.noErrorCaptured"));
       }
       if (round === MAX_ROUNDS) {
-        fixLog.value.push(`已自动修复 ${MAX_ROUNDS} 轮仍异常，停止以免反复消耗资源。可以在右侧对话里问 AI，或点「继续修改」调整清单`);
+        fixLog.value.push(t("wish.maxRounds", { n: MAX_ROUNDS }));
         return;
       }
       if (!(await applyFix(inst))) return;
-      fixLog.value.push("修复完成，准备重新启动…");
+      fixLog.value.push(t("wish.fixDone"));
     }
   } finally {
     verifying.value = false;
@@ -1471,10 +1576,10 @@ async function install() {
   fixLog.value = [];
   const targetMc = pack.value.mc || mc.value;
   const targetLoader = pack.value.loader || loader.value;
-  progress.value = { done: 0, total: list.length, text: "创建实例…" };
+  progress.value = { done: 0, total: list.length, text: t("wish.creatingInstance") };
   let inst: any = null;
   try {
-    const name = (pack.value.name || "定制整合包").slice(0, 40);
+    const name = (pack.value.name || t("wish.defaultPackName")).slice(0, 40);
     inst = await api.createInstance(name, targetMc, targetLoader, null);
     currentInst.value = { id: inst.id };
     // 按清单体量分配内存：新建实例的默认值装二十多个模组会直接 OOM，
@@ -1482,52 +1587,76 @@ async function install() {
     const ramMB = Math.min(8192, Math.max(2048, (pack.value.estimated?.ram_gb || 4) * 1024));
     try {
       await api.updateInstance({ id: inst.id, max_memory_mb: ramMB });
-      fixLog.value.push(`已分配内存 ${ramMB} MB`);
+      fixLog.value.push(t("wish.ramAllocated", { mb: ramMB }));
     } catch {}
-    progress.value = { done: 0, total: list.length, text: "安装游戏本体…" };
+    progress.value = { done: 0, total: list.length, text: t("wish.installingGame") };
     try {
       await api.installGame(inst.id);
     } catch (e) {
-      failed.value.push(`游戏本体：${String(e).slice(0, 90)}`);
+      // 游戏本体装不上就到此为止。继续装模组再启动只会失败，
+      // 还会白烧掉 verifyAndFix 的三轮修复（每轮 90 秒）。
+      const msg = t("wish.gameInstallFailed", { msg: String(e).slice(0, 120) });
+      failed.value.push(msg);
+      errorMsg.value = t("wish.gameInstallFailedHint", { msg });
+      // 安装时用户视线在下面的清单卡片，errorMsg 在上面表单里看不到，
+      // 同步写进安装记录（就在进度条下面）。
+      fixLog.value.push(`✗ ${msg}`);
+      fixLog.value.push(t("wish.stoppedNoGame"));
+      progress.value.text = t("wish.gameInstallStopped");
+      return;
     }
     if (cancelled.value) {
-      progress.value.text = "已取消，游戏本体已处理，跳过模组安装";
+      progress.value.text = t("wish.cancelledAfterGame");
       return;
     }
     // 客户端按需补依赖：服务端 mod_deps 表只覆盖热门模组，长尾模组的必需前置
     // 在这里按当前 mc/loader 现查现补，追加到安装队列（不挤占 25 个主题名额）。
-    progress.value = { done: 0, total: list.length, text: "检查必需前置…" };
+    progress.value = { done: 0, total: list.length, text: t("wish.checkingDeps") };
     try {
       const known = new Set(list.map(modKey));
       const extra: WishMod[] = [];
-      for (const m of [...list]) {
-        if (m.platform !== "modrinth" || cancelled.value) continue;
-        try {
-          const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
-          const v = pickCompatibleVersion(res.versions || [], targetLoader);
-          if (!v) continue;
-          const deps = await api.projectDependencies(m.platform, m.id, v.id);
-          for (const d of deps) {
-            if (d.dependencyType !== "required" || !d.slug) continue;
-            if (!depLoaderSafe(d.slug, targetLoader)) continue;
-            const key = `modrinth:${d.slug}`;
-            if (known.has(key)) continue;
-            known.add(key);
-            extra.push({
-              platform: "modrinth", id: d.slug, name_en: d.title || d.slug,
-              required: true, reason: `「${m.name_zh || m.name_en || m.id}」的必需前置`,
-            });
+      // 每个模组要查「版本 + 依赖」两次请求，30 个模组串行就是 60 多次往返。
+      // Modrinth 限流 200/min 时会排队，界面卡在"检查必需前置…"一两分钟，
+      // 看起来像死了。并发 6 路能把这段时间压到十几秒。
+      let depCursor = 0;
+      const depWorker = async () => {
+        while (!cancelled.value) {
+          const i = depCursor++;
+          if (i >= list.length) return;
+          const m = list[i];
+          if (m.platform !== "modrinth") continue;
+          try {
+            const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
+            const v = pickCompatibleVersion(res.versions || [], targetLoader);
+            if (!v) continue;
+            const deps = await api.projectDependencies(m.platform, m.id, v.id);
+            for (const d of deps) {
+              if (d.dependencyType !== "required" || !d.slug) continue;
+              if (!depLoaderSafe(d.slug, targetLoader)) continue;
+              const key = `modrinth:${d.slug}`;
+              // has 到 add 之间没有 await，单线程下不会重复入队
+              if (known.has(key)) continue;
+              known.add(key);
+              extra.push({
+                platform: "modrinth", id: d.slug, name_en: d.title || d.slug,
+                required: true,
+              reason: t("wish.depReason", { name: m.name_zh || m.name_en || m.id }),
+              });
+            }
+          } catch {
+            // 单个模组查依赖失败不影响整体安装，装完由 verifyAndFix 兜底
           }
-        } catch {
-          // 单个模组查依赖失败不影响整体安装，装完由 verifyAndFix 兜底
         }
-      }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(6, list.length) }, () => depWorker()),
+      );
       list.push(...extra);
     } catch (e) {
-      failed.value.push(`依赖检查：${String(e).slice(0, 90)}`);
+      failed.value.push(t("wish.depCheckFailed", { msg: String(e).slice(0, 90) }));
     }
     if (cancelled.value) {
-      progress.value.text = "已取消";
+      progress.value.text = t("wish.cancelled");
       return;
     }
 
@@ -1536,47 +1665,80 @@ async function install() {
     const CONCURRENCY = 4;
     let cursor = 0;
     let done = 0;
+    // 用户点名的模组（required）失败时不能硬启动：缺了核心模组，
+    // 启动必崩，而且 AI 修复看到的是附属报错，容易去删附属——治标不治本。
+    const criticalFailed: string[] = [];
+    let installFailed = 0;
     const worker = async () => {
       while (!cancelled.value) {
         const i = cursor++;
         if (i >= list.length) return;
         const m = list[i];
         const label = m.name_zh || m.name_en || m.id;
-        progress.value = { done, total: list.length, text: `安装 ${done + 1}/${list.length}：${label}` };
+        progress.value = { done, total: list.length, text: t("wish.installingOne", { n: done + 1, total: list.length, name: label }) };
+        let err = "";
         try {
           const res = await api.projectVersions(m.platform, m.id, targetMc, targetLoader, 0, false);
           const all: any[] = res.versions || [];
           const v = pickCompatibleVersion(all, targetLoader);
           if (!v) {
-            failed.value.push(`${label}：没有适配 ${targetMc} / ${targetLoader} 的版本（${all.length} 个候选均不匹配）`);
+            err = t("wish.noCompatibleVersion", {
+              mc: targetMc,
+              loader: targetLoader,
+              n: all.length,
+            });
           } else {
             await api.installContent(inst.id, m.platform, m.id, v.id, "mod");
           }
         } catch (e) {
-          failed.value.push(`${label}：${String(e).slice(0, 90)}`);
+          err = String(e).slice(0, 90);
+        }
+        if (err) {
+          installFailed += 1;
+          failed.value.push(`${label}：${err}`);
+          if (m.required) criticalFailed.push(label);
         }
         done += 1;
-        progress.value = { done, total: list.length, text: `已处理 ${done}/${list.length}` };
+        progress.value = { done, total: list.length, text: t("wish.processed", { n: done, total: list.length }) };
       }
     };
     await Promise.all(
       Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()),
     );
     progress.value.text = cancelled.value
-      ? `已取消，已安装 ${progress.value.done}/${list.length}`
+      ? t("wish.cancelSummary", { n: progress.value.done, total: list.length })
       : failed.value.length
-        ? `完成，${failed.value.length} 个失败`
-        : "全部安装完成";
+        ? t("wish.failSummary", { n: failed.value.length })
+        : t("wish.allInstalled");
+
+    // 装失败还继续启动只会白烧修复轮次，这里提前停下并说清原因
+    if (!cancelled.value) {
+      if (criticalFailed.length) {
+        const msg = t("wish.criticalMissing", { list: criticalFailed.join("、") });
+        errorMsg.value = msg;
+        fixLog.value.push(`✗ ${msg}`);
+        progress.value.text = t("wish.criticalMissingStopped");
+        return;
+      }
+      const ratio = installFailed / Math.max(1, list.length);
+      if (installFailed > 3 && ratio > 0.4) {
+        const msg = t("wish.tooManyFailed", { n: installFailed, total: list.length });
+        errorMsg.value = msg;
+        fixLog.value.push(`✗ ${msg}`);
+        progress.value.text = t("wish.tooManyFailedStopped");
+        return;
+      }
+    }
 
     // 装完读回每个 jar 的 mods.toml 做版本体检：核心与附属版本对不上时，
     // 直接崩在 mixin / NoSuchMethod 阶段，看日志也难判断是谁的问题。
     if (!cancelled.value) {
-      progress.value = { done: list.length, total: list.length, text: "检查模组版本兼容…" };
+      progress.value = { done: list.length, total: list.length, text: t("wish.checkingVersions") };
       try {
         const alignLog = await alignModVersions(inst.id, targetMc, targetLoader, list);
         if (alignLog.length) fixLog.value.push(...alignLog);
       } catch (e) {
-        fixLog.value.push(`版本体检失败：${String(e).slice(0, 90)}`);
+        fixLog.value.push(t("wish.versionCheckFailed", { msg: String(e).slice(0, 90) }));
       }
     }
   } catch (e) {
@@ -1599,7 +1761,7 @@ async function install() {
 function cancelInstallFlow() {
   if (!installing.value) return;
   cancelled.value = true;
-  progress.value.text = "正在取消…";
+  progress.value.text = t("wish.cancelling");
   // 卡在 installGame 下载时只设标志没用，必须通知后端取消当前实例的安装任务
   if (currentInst.value?.id) {
     api.cancelInstall(currentInst.value.id).catch(() => {});
@@ -1618,53 +1780,69 @@ function openInstance() {
       <div class="wish-main">
         <header class="wish-head">
           <div class="wish-head-row">
-            <h1>定制整合包</h1>
+            <h1>{{ t("wish.title") }}</h1>
             <div class="head-actions">
-              <NButton size="small" @click="resetWorkspace">新建</NButton>
-              <NButton size="small" @click="historyOpen = true">历史（{{ historyItems.length }}）</NButton>
+              <NButton size="small" @click="resetWorkspace">{{ t("wish.newWorkspace") }}</NButton>
+              <NButton size="small" @click="historyOpen = true">
+                {{ t("wish.historyBtn", { n: historyItems.length }) }}
+              </NButton>
             </div>
           </div>
         </header>
 
         <section class="wish-form glass">
           <p class="wish-form-hint">
-            描述想和谁玩、要什么玩法、电脑配置如何，服务端会按玩法编排一份可安装清单。
-            <strong>需要登录 QookiX 账号</strong>。{{ quotaText }}
+            {{ t("wish.formHint") }}
+            <strong>{{ t("wish.loginRequired") }}</strong>。{{ quotaText }}
           </p>
           <NInput
             v-model:value="prompt"
             type="textarea"
             :rows="3"
-            placeholder="例如：想和两个朋友联机，要有机械动力和魔法类，电脑配置一般，别太大"
+            :placeholder="t('wish.promptPlaceholder')"
             @keydown.ctrl.enter="generate()"
           />
           <div class="wish-row">
             <label class="wish-field">
-              <span>版本</span>
+              <span>{{ t("wish.version") }}</span>
               <NSelect v-model:value="mc" :options="versionOptions" filterable style="width: 140px" />
             </label>
             <label class="wish-field">
-              <span>加载器</span>
+              <span>{{ t("wish.loader") }}</span>
               <NSelect v-model:value="loader" :options="loaderOptions" style="width: 130px" />
             </label>
             <NButton type="primary" :loading="loading" :disabled="loading || !prompt.trim()" @click="generate()">
-              {{ loading ? "生成中…" : "生成清单" }}
+              {{ loading ? t("wish.generating") : t("wish.generate") }}
             </NButton>
           </div>
           <div class="wish-own-model">
-            <NCheckbox v-model:checked="ownModel" :disabled="!llmReady">使用自定义 API 生成</NCheckbox>
+            <NCheckbox v-model:checked="ownModel" :disabled="!llmReady">{{ t("wish.useCustomApi") }}</NCheckbox>
             <span class="own-model-tip">
               <template v-if="llmReady">
-                复用
-                <button type="button" class="tip-link" @click="openTranslateSettings">翻译与 AI 模型 → 自定义 API</button>
+                {{ t("wish.reuseCustomApi") }}
+                <button type="button" class="tip-link" @click="openTranslateSettings">
+                  {{ t("wish.translateSettingsLink") }}
+                </button>
                 ：{{ llmLabel }}
               </template>
               <template v-else>
-                要用自定义 API 生成，先去
-                <button type="button" class="tip-link" @click="openTranslateSettings">设置 → 翻译与 AI 模型</button>
-                把服务切成「自定义 API（OpenAI 兼容）」，填好地址、Key 和模型再回来
+                {{ t("wish.useCustomHintPrefix") }}
+                <button type="button" class="tip-link" @click="openTranslateSettings">
+                  {{ t("wish.settingsLink") }}
+                </button>
+                {{ t("wish.useCustomHintSuffix") }}
               </template>
             </span>
+          </div>
+          <div class="wish-base-tier">
+            <span class="base-tier-label">{{ t("wish.autoBaseMods") }}</span>
+            <NSelect
+              v-model:value="baseTier"
+              :options="baseTierOptions"
+              size="small"
+              style="width: 190px"
+              @update:value="saveBaseTier"
+            />
           </div>
           <p v-if="errorMsg" class="wish-error">{{ errorMsg }}</p>
         </section>
@@ -1673,11 +1851,18 @@ function openInstance() {
           <div class="wish-result-head">
             <h2>{{ pack.name }}</h2>
             <span class="hint">
-              {{ pack.mods.length }} 个模组 · 预计 {{ pack.estimated?.ram_gb || "-" }}GB 内存 ·
-              {{ pack.estimated?.download_mb || "-" }}MB 下载
+              {{
+                t("wish.resultMeta", {
+                  mods: pack.mods.length,
+                  ram: pack.estimated?.ram_gb || "-",
+                  mb: pack.estimated?.download_mb || "-",
+                })
+              }}
             </span>
           </div>
-          <p v-if="pack.keywords?.length" class="hint">检索词：{{ pack.keywords.join(" / ") }}</p>
+          <p v-if="pack.keywords?.length" class="hint">
+            {{ t("wish.keywords", { list: pack.keywords.join(" / ") }) }}
+          </p>
 
           <div class="wish-groups">
             <div v-for="g in modGroups" :key="g.key" class="wish-group">
@@ -1704,16 +1889,16 @@ function openInstance() {
               :disabled="installing || verifying || chosen.size === 0"
               @click="install"
             >
-              {{ installing ? progress.text : `创建实例并安装（${chosen.size}）` }}
+              {{ installing ? progress.text : t("wish.install", { n: chosen.size }) }}
             </NButton>
-            <NButton v-if="installing" @click="cancelInstallFlow">取消安装</NButton>
+            <NButton v-if="installing" @click="cancelInstallFlow">{{ t("wish.cancelInstall") }}</NButton>
             <span v-if="installing" class="hint">{{ progress.done }}/{{ progress.total }}</span>
           </div>
 
           <div class="wish-refine">
             <NInput
               v-model:value="refineInput"
-              :placeholder="ownModel ? '本地模式下不支持多轮修改' : '继续提要求，例如：再加个地图模组，把魔法类去掉'"
+              :placeholder="ownModel ? t('wish.refinePlaceholderLocal') : t('wish.refinePlaceholder')"
               :disabled="ownModel || refining || installing || verifying"
               @keydown.enter="refine"
             />
@@ -1722,7 +1907,7 @@ function openInstance() {
               :disabled="ownModel || refining || !refineInput.trim() || installing || verifying"
               @click="refine"
             >
-              {{ refining ? "修改中…" : "继续修改" }}
+              {{ refining ? t("wish.refining") : t("wish.refine") }}
             </NButton>
           </div>
           <p v-if="refineReply" class="wish-refine-reply">{{ refineReply }}</p>
@@ -1730,22 +1915,20 @@ function openInstance() {
           <div class="wish-autofix">
             <NCheckbox v-model:checked="autoFix" :disabled="ownModel || installing || verifying" />
             <span>
-              {{ ownModel
-                ? "本地模式下不做自动修复：崩溃诊断需要请求服务端，与「只用本机」冲突"
-                : "装完自动启动并检查崩溃，失败时由 AI 删/补模组后重启（会上传脱敏后的崩溃日志摘要）" }}
+              {{ ownModel ? t("wish.autoFixHintLocal") : t("wish.autoFixHint") }}
             </span>
           </div>
 
           <div v-if="fixLog.length" class="wish-verify">
             <div class="wish-verify-head">
-              <strong>{{ phase || "自动检查记录" }}</strong>
+              <strong>{{ phase || t("wish.autoCheckLog") }}</strong>
               <div class="wish-verify-actions">
                 <NButton
                   size="small"
                   :disabled="verifying || !currentInst?.id"
-                  @click="fixLog.push('—— 继续自动修复 ——'); verifyAndFix(currentInst!, true)"
-                >继续自动修复</NButton>
-                <NButton size="small" @click="openInstance">打开实例详情</NButton>
+                  @click="fixLog.push(t('wish.continueFixDivider')); verifyAndFix(currentInst!, true)"
+                >{{ t("wish.continueFix") }}</NButton>
+                <NButton size="small" @click="openInstance">{{ t("wish.openInstance") }}</NButton>
               </div>
             </div>
             <p v-for="(line, i) in fixLog" :key="i">{{ line }}</p>
@@ -1760,20 +1943,22 @@ function openInstance() {
       <Transition name="chat" @after-leave="layoutCollapsed = true" @before-enter="layoutCollapsed = false">
       <aside v-if="chatOpen" class="wish-chat glass">
         <div class="chat-head">
-          <strong>整合包助手</strong>
+          <strong>{{ t("wish.assistant") }}</strong>
           <div class="head-actions">
             <NButton
               size="small"
-              title="清空当前对话（不会删除历史）"
+              :title="t('wish.clearChatTitle')"
               :disabled="chatBusy || !chatMessages.length"
               @click="clearChat"
-            >清空</NButton>
-            <NButton size="small" title="收起对话栏" @click="chatOpen = false">›</NButton>
+            >{{ t("wish.clear") }}</NButton>
+            <NButton size="small" :title="t('wish.collapseChat')" @click="chatOpen = false">›</NButton>
           </div>
         </div>
         <div class="chat-settings">
-          <NCheckbox v-model:checked="clarifyEnabled" :disabled="!!pack || chatBusy">生成前确认需求</NCheckbox>
-          <span class="chat-settings-label">最多</span>
+          <NCheckbox v-model:checked="clarifyEnabled" :disabled="!!pack || chatBusy">
+            {{ t("wish.clarifyEnabled") }}
+          </NCheckbox>
+          <span class="chat-settings-label">{{ t("wish.atMost") }}</span>
           <NInputNumber
             v-model:value="maxClarify"
             :min="1"
@@ -1782,11 +1967,11 @@ function openInstance() {
             size="small"
             style="width: 86px; flex-shrink: 0"
           />
-          <span class="chat-settings-label">次</span>
+          <span class="chat-settings-label">{{ t("wish.timesUnit") }}</span>
         </div>
         <div class="chat-messages" ref="chatMessagesEl">
           <div v-if="!chatMessages.length" class="chat-empty">
-            {{ pack ? "可以问：这个包会爆内存吗？为什么要装这个 mod？启动报错是什么意思？" : "例如：想单人玩个轻松的科技生存，一定要有机械动力（Create），再配点仓储和自动化；不要魔法和光影；16G 旧笔记本，控制在 25 个模组以内。" }}
+            {{ pack ? t("wish.chatEmptyWithPack") : t("wish.chatEmptyNoPack") }}
           </div>
           <div
             v-for="(m, i) in chatMessages"
@@ -1797,7 +1982,7 @@ function openInstance() {
             <span v-if="m.role === 'user'">{{ m.content }}</span>
             <span v-else class="chat-md" v-html="renderChatMarkdown(m.content)" />
           </div>
-          <div v-if="chatBusy" class="chat-msg assistant typing">思考中…</div>
+          <div v-if="chatBusy" class="chat-msg assistant typing">{{ t("wish.thinking") }}</div>
           <div v-if="pendingAsk" class="ask-card">
             <strong>{{ pendingAsk.question }}</strong>
             <div class="ask-options">
@@ -1808,57 +1993,70 @@ function openInstance() {
                 :disabled="chatBusy"
                 @click="answerClarify(opt)"
               >{{ opt }}</NButton>
-              <NButton size="small" :disabled="chatBusy" @click="answerClarify('按默认继续')">按默认继续</NButton>
+              <NButton size="small" :disabled="chatBusy" @click="answerClarify(t('wish.useDefault'))">
+                {{ t("wish.useDefault") }}
+              </NButton>
             </div>
-            <span v-if="pendingAsk.allow_free" class="ask-hint">也可以直接在下面打字回复</span>
+            <span v-if="pendingAsk.allow_free" class="ask-hint">{{ t("wish.freeReplyHint") }}</span>
           </div>
         </div>
         <div class="chat-input">
           <NInput
             v-model:value="chatInput"
-            :placeholder="ownModel ? '本地模式下对话不可用' : (pendingAsk ? '直接回复问题…' : (pack ? '问点什么…' : '描述你想要的整合包…'))"
+            :placeholder="chatPlaceholder"
             :disabled="ownModel || chatBusy"
             @keydown.enter="chatSend()"
           />
           <NButton type="primary" :disabled="ownModel || chatBusy || !chatInput.trim()" @click="chatSend()">
-            发送
+            {{ t("wish.send") }}
           </NButton>
         </div>
       </aside>
       </Transition>
 
       <Transition name="chat-reopen">
-        <NButton v-if="!chatOpen" class="chat-reopen" size="small" @click="chatOpen = true">AI 助手 ‹</NButton>
+        <NButton v-if="!chatOpen" class="chat-reopen" size="small" @click="chatOpen = true">
+          {{ t("wish.reopenChat") }}
+        </NButton>
       </Transition>
     </div>
 
     <NModal
       :show="historyOpen"
       preset="card"
-      title="生成历史"
+      :title="t('wish.historyTitle')"
       style="width: min(620px, 88vw)"
       @update:show="historyOpen = $event"
     >
       <div class="history-head">
-        <p class="hint" style="margin: 0">保存在本机，点「继续」恢复清单和对话接着改。</p>
+        <p class="hint" style="margin: 0">{{ t("wish.historyHint") }}</p>
         <NButton
           type="error"
           size="small"
           :disabled="!historyItems.length"
           @click="clearAllHistory"
-        >{{ clearHistoryArmed ? "再点一次确认" : "清空全部" }}</NButton>
+        >{{ clearHistoryArmed ? t("wish.clearAllConfirm") : t("wish.clearAll") }}</NButton>
       </div>
       <div class="history-list">
-        <div v-if="!historyItems.length" class="history-empty">还没有历史记录。</div>
+        <div v-if="!historyItems.length" class="history-empty">{{ t("wish.historyEmpty") }}</div>
         <div v-for="h in historyItems" :key="h.id" class="history-item">
           <div class="history-info">
             <strong>{{ h.name }}</strong>
-            <span>{{ h.mc }} / {{ h.loader }} · {{ h.pack.mods.length }} 个模组 · {{ h.messages.length }} 条对话</span>
+            <span>
+              {{
+                t("wish.historyMeta", {
+                  mc: h.mc,
+                  loader: h.loader,
+                  mods: h.pack.mods.length,
+                  msgs: h.messages.length,
+                })
+              }}
+            </span>
             <span>{{ new Date(h.updated_at * 1000).toLocaleString() }}</span>
           </div>
           <div class="history-btns">
-            <NButton size="small" @click="restoreHistory(h)">继续</NButton>
-            <NButton size="small" type="error" @click="deleteHistory(h.id)">删除</NButton>
+            <NButton size="small" @click="restoreHistory(h)">{{ t("wish.restore") }}</NButton>
+            <NButton size="small" type="error" @click="deleteHistory(h.id)">{{ t("wish.delete") }}</NButton>
           </div>
         </div>
       </div>
@@ -1925,6 +2123,17 @@ function openInstance() {
   opacity: 0.6;
   flex: 1;
   min-width: 200px;
+}
+.wish-base-tier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.base-tier-label {
+  font-size: 12px;
+  opacity: 0.8;
 }
 /* 说明里的跳转入口：做成看起来像链接的行内按钮，不抢勾选框的视觉重量 */
 .tip-link {

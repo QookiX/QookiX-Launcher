@@ -11,7 +11,7 @@ use std::time::Duration;
 use tauri::State;
 
 /// 清单生成服务（与翻译服务同址，独立于 qookix 账号体系但需要其令牌）
-const WISH_BASE: &str = "https://trans.zhayi.cc";
+const WISH_BASE: &str = "https://service.qookix.cn";
 
 // 说明：用户自带模型的调用完全在 wish_local.rs 里完成，本文件的请求体不带任何
 // 模型凭据。下面这些 `llm` 字段恒为 None，仅为兼容保留，不再有任何代码给它赋值。
@@ -22,6 +22,8 @@ struct WishReq<'a> {
     mc: &'a str,
     loader: &'a str,
     limit: i32,
+    /// 基础模组档位，来自设置页；服务端按它统一选版本加入。
+    base_tier: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     llm: Option<serde_json::Value>,
 }
@@ -124,6 +126,8 @@ pub async fn wish_generate(
     if prompt.is_empty() {
         return Err("请先描述想要的整合包".into());
     }
+    // 设置锁的 guard 不能跨 await，先取出档位这个裸值
+    let base_tier = state.settings().wish_base_tier;
 
     // 必须先登录：没有令牌就不发请求，避免白跑一趟
     let token = api::current_access_token(&state).await.map_err(|e| {
@@ -150,6 +154,7 @@ pub async fn wish_generate(
             mc: &mc,
             loader: &loader,
             limit: 45,
+            base_tier,
             // 本地模式下不走服务端，也绝不把用户的模型凭据发出去
             llm: None,
         })

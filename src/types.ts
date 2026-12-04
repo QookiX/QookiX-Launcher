@@ -1369,15 +1369,6 @@ export interface QookixRegisterPolicy {
   ip_daily_limit?: number;
 }
 
-export interface QookixServiceStatus {
-  online: boolean;
-  state: string;
-  server_time: number;
-  worker?: { running: boolean };
-  speed?: { ready?: boolean; chars_per_min?: number; mods_per_min?: number; window_sec?: number };
-  today?: { chars?: number; mods?: number; calls?: number; body_ok?: number };
-}
-
 export interface QookixStats {
   friends: number;
   pending_requests: number;

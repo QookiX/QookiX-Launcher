@@ -535,6 +535,9 @@ pub fn update_settings(state: &AppState, patch: serde_json::Value) -> Result<Set
     if let Some(v) = patch.get("translate_api_model").and_then(|v| v.as_str()) {
         settings.translate_api_model = v.trim().to_string();
     }
+    if let Some(v) = patch.get("wish_base_tier").and_then(|v| v.as_i64()) {
+        settings.wish_base_tier = v.clamp(0, 3) as i32;
+    }
     if let Some(v) = patch.get("onboarding_completed").and_then(|v| v.as_bool()) {
         settings.onboarding_completed = v;
     }

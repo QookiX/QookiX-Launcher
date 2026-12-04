@@ -44,6 +44,7 @@ import shimuEn from "./_fragments/shimu.en";
 import qookixEn from "./_fragments/qookix.en";
 import frpEn from "./_fragments/frp.en";
 import seedMapEn from "./_fragments/seedMap.en";
+import wishEn from "./_fragments/wish.en";
 import settingsEn from "./_fragments/settings.en";
 import nbtEn from "./_fragments/nbt.en";
 import keybind from "./_fragments/keybind.en";
@@ -227,6 +228,7 @@ export default {
   ...qookixEn,
   ...frpEn,
   ...seedMapEn,
+  ...wishEn,
   keybind,
   timemachine,
   // NBT save editor strings (own namespace: all keys are nbt.xxx)

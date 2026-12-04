@@ -195,7 +195,17 @@ pub async fn project_versions(
                 list.truncate(MAX_VERSIONS);
                 Ok(json!({ "provider": "modrinth", "versions": list, "hasMore": false }))
             } else {
-                // Modrinth 接口不支持分页，先拿全量再本地切片，默认每页 100 条
+                // Modrinth 接口不支持分页，先拿全量再本地切片，默认每页 100 条。
+                // 必须先按发布日期倒序再切片：接口返回顺序并不保证最新在前，
+                // 而客户端「安装/补前置」只取第 0 页，一旦前 100 条里没有新版本，
+                // 就会装到一年前的旧版（实测 moonlight 装成 1.21-2.22.1，
+                // 而 supplementaries 要求 1.81-2.38.0+，启动直接报版本不满足）。
+                let mut all = all;
+                all.sort_by(|a, b| {
+                    let da = a.get("date_published").and_then(|x| x.as_str()).unwrap_or("");
+                    let db = b.get("date_published").and_then(|x| x.as_str()).unwrap_or("");
+                    db.cmp(da)
+                });
                 let total = all.len();
                 let start = (index as usize).saturating_mul(PAGE_SIZE);
                 let list: Vec<Value> = all.into_iter().skip(start).take(PAGE_SIZE).collect();

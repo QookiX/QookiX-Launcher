@@ -260,8 +260,7 @@ export default {
     overview: "概览",
     developers: "开发者",
     githubHome: "GitHub 主页",
-    devRole: "QookiX Launcher 的开发者",
-    collaborator: "QookiX Launcher 的协力开发者",
+
     coopTitle: "合作伙伴",
     coopLead: "QookiX Launcher 与",
     coopAccent: "拾木空间",

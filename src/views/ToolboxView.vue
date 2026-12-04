@@ -2,7 +2,7 @@
 import { staggeredCardDelay } from "../composables/staggeredCardDelay";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { IconMapPin, IconBox, IconEdit, IconImage } from "../components/icons";
+import { IconMapPin, IconBox, IconEdit, IconImage, IconPackage } from "../components/icons";
 import seedCover from "../assets/seed-cover.png";
 import schematicCover from "../assets/schematic-cover.png";
 import nbtCover from "../assets/nbt-cover.png";
@@ -56,13 +56,13 @@ const tools = computed(() => [
     // 原图 420×260，卡片封面按宽度铺满后上下会裁掉一截；
     // 默认 center 只露到海面和浅滩，把焦点压到下方才看得到森林与海岸线
     coverPos: "50% 82%",
-    beta: true,
+    beta: false,
   },
   {
     key: "wish",
     title: t("toolbox.wishTitle"),
     desc: t("toolbox.wishDesc"),
-    icon: IconEdit,
+    icon: IconPackage,
     to: "/toolbox/wish",
     cover: "linear-gradient(135deg, #efb35a, #b4632b)",
     coverPos: "center",
@@ -82,7 +82,11 @@ const tools = computed(() => [
         :style="{ animationDelay: staggeredCardDelay(i, tools.length) }"
         :to="tool.to"
       >
-        <div class="tool-cover" :style="tool.coverImg ? { backgroundImage: `url(${tool.coverImg})`, backgroundPosition: tool.coverPos } : { background: tool.cover }">
+        <div
+          class="tool-cover"
+          :class="{ 'tool-cover--plain': !tool.coverImg }"
+          :style="tool.coverImg ? { backgroundImage: `url(${tool.coverImg})`, backgroundPosition: tool.coverPos } : { background: tool.cover }"
+        >
           <component :is="tool.icon" class="tool-cover-icon" />
           <span v-if="tool.beta" class="beta-tag">BETA</span>
         </div>
@@ -125,6 +129,27 @@ const tools = computed(() => [
     drop-shadow(0 0 2px rgba(0, 0, 0, 0.85))
     drop-shadow(0 0 1px rgba(0, 0, 0, 0.85))
     drop-shadow(0 3px 12px rgba(0, 0, 0, 0.5));
+}
+/* 没有封面图的卡片（定制整合包）：没有实景图撑场面，靠放大图标 + 柔光
+   把这一格填满，避免一大片纯色显得空。 */
+.tool-cover--plain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 44%, rgba(255, 255, 255, 0.2), transparent 62%);
+  pointer-events: none;
+}
+.tool-cover--plain .tool-cover-icon {
+  position: relative;
+  z-index: 1;
+  font-size: 66px;
+  filter:
+    drop-shadow(0 0 2px rgba(0, 0, 0, 0.8))
+    drop-shadow(0 0 16px rgba(255, 255, 255, 0.38))
+    drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+}
+.tool-cover--plain .beta-tag {
+  z-index: 1;
 }
 .beta-tag {
   position: absolute;
