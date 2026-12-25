@@ -81,6 +81,13 @@ async fn call_user_model(
     user: &str,
 ) -> Result<String, String> {
     let url = chat_url(base);
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "自定义模型接口地址无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("自定义模型接口必须使用 HTTPS，拒绝明文发送 API Key".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("自定义模型接口地址不允许包含账号密码".into());
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(150))
         .build()

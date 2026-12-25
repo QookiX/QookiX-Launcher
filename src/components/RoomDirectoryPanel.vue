@@ -16,6 +16,7 @@ import { useInstancesStore } from "../stores/instances";
 import { PLAY_TYPES, agoText, playTypeLabel } from "../utils/qookix";
 import type { PackCompareOut, PackFile, QookixRoom, QookixRoomMember } from "../types";
 import { fmtBytes } from "../utils/format";
+import { copyText } from "../utils/clipboard";
 import { useSlidingIndicator } from "../composables/useSlidingIndicator";
 import { IconCheck, IconCopy, IconExternal, IconRefresh, IconUsers } from "../components/icons";
 
@@ -431,7 +432,7 @@ async function submitReport() {
 
 async function copyCode(code: string) {
   try {
-    await navigator.clipboard.writeText(code);
+    await copyText(code);
     message.success(t("multiplayer.tc.copied"));
   } catch {
     // 剪贴板不可用时不提示

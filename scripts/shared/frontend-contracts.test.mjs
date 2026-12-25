@@ -36,6 +36,18 @@ function readLocale(path) {
   return new Set(declaration.expression.properties.map((property) => property.name?.getText(source).replace(/^['"]|['"]$/g, '')))
 }
 
+test('every stable backend error code has a localized message in both locales', () => {
+  const source = read('../../src-tauri/src/error_code.rs')
+  const codes = [...source.matchAll(/pub const \w+: &str = "([^"]+)"/g)].map((match) => match[1])
+  codes.push('cape.fetchFailed')
+  assert.ok(codes.length >= 10)
+  const hasPath = (object, dotted) => dotted.split('.').reduce((value, key) => value?.[key], object)
+  for (const language of ['en', 'zh']) {
+    const messages = loadTypeScript(`../../src/i18n/locales/_fragments/apiErr.${language}.ts`).default
+    assert.deepEqual(codes.filter((code) => !hasPath(messages, code)), [], language)
+  }
+})
+
 test('keybind view static keys exist in both shipping locales', () => {
   const view = read('../../src/components/instance/KeybindTab.vue')
   const names = new Set(Array.from(view.matchAll(/\bt\(\s*['"]keybind\.([\w-]+)['"]/g), (match) => match[1]))
@@ -193,9 +205,15 @@ test('silent schematic workers reject initialization and queued meshes on timeou
   await ready
   const running = assert.rejects(secondPool.buildMesh([0, 0, 0], new Uint32Array(1)), /mesh worker timed out/)
   const queued = assert.rejects(secondPool.buildMesh([1, 0, 0], new Uint32Array(1)), /mesh worker timed out/)
+  // 慢区块只终止自己的 worker，排队任务转交给重建的 worker。
   timers.values().next().value()
-  await Promise.all([running, queued])
+  await running
   assert.equal(workers[1].terminated, true)
+  assert.equal(workers.length, 3)
+  workers[2].onmessage({ data: { type: 'ready' } })
+  timers.values().next().value()
+  await queued
+  assert.equal(workers[2].terminated, true)
   assert.equal(timers.size, 0)
 })
 

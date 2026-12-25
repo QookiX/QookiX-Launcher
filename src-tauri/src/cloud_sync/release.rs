@@ -521,12 +521,17 @@ pub async fn cleanup_quota(
         return Ok(0);
     }
     let mut deleted = 0u32;
+    let mut failures = Vec::new();
     for s in mine.iter().skip(keep) {
         if let Some(id) = s.get("releaseId").and_then(|v| v.as_u64()) {
-            if delete(state, token, account, repo_name, id).await.is_ok() {
-                deleted += 1;
+            match delete(state, token, account, repo_name, id).await {
+                Ok(()) => deleted += 1,
+                Err(e) => failures.push(format!("{id}: {e}")),
             }
         }
+    }
+    if !failures.is_empty() {
+        crate::util::log_line(&format!("[cloud_sync] 清理 {} 个旧快照失败: {}", failures.len(), failures.join("; ")));
     }
     Ok(deleted)
 }

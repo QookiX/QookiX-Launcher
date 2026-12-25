@@ -41,20 +41,30 @@ pub fn get_server(state: &AppState, id: &str) -> Result<ServerConfig, String> {
 /// 都是 load→modify→save，不加锁会互相覆盖（A57）。
 static SERVERS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn save_server(state: &AppState, server: &ServerConfig) -> Result<(), String> {
-    let _guard = SERVERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn write_server(state: &AppState, server: &ServerConfig) -> Result<(), String> {
     let path = server_meta_path(state, &server.id);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(server).map_err(|e| e.to_string())?;
-    // 原子写：先写临时文件再替换，避免半写 json / 与回写互相覆盖
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    crate::fsutil::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+pub fn save_server(state: &AppState, server: &ServerConfig) -> Result<(), String> {
+    let _guard = SERVERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    write_server(state, server)
+}
+
+/// 读-改-写全过程在同一临界区内，避免 last_started 与配置修改互相覆盖（A57）。
+pub fn edit_server<F>(state: &AppState, id: &str, edit: F) -> Result<ServerConfig, String>
+where
+    F: FnOnce(&mut ServerConfig) -> Result<(), String>,
+{
+    let _guard = SERVERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut server = get_server(state, id)?;
+    edit(&mut server)?;
+    write_server(state, &server)?;
+    Ok(server)
 }
 
 /// 从服务器的 `server.properties` 读取 `motd`，并解码 Java properties 转义
@@ -188,6 +198,7 @@ pub fn update_server(state: &AppState, patch: serde_json::Value) -> Result<Serve
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or("缺少服务器 id")?;
+    let _guard = SERVERS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = get_server(state, id)?;
     if let Some(v) = patch.get("name").and_then(|v| v.as_str()) {
         let n = v.trim().to_string();
@@ -219,7 +230,7 @@ pub fn update_server(state: &AppState, patch: serde_json::Value) -> Result<Serve
     if let Some(v) = patch.get("stop_command").and_then(|v| v.as_str()) {
         s.stop_command = if v.is_empty() { None } else { Some(v.to_string()) };
     }
-    save_server(state, &s)?;
+    write_server(state, &s)?;
     Ok(s)
 }
 
@@ -938,7 +949,8 @@ pub async fn start_server(
             jvm_content.push('\n');
             jvm_content.push_str(extra);
         }
-        let _ = crate::fsutil::fs_best_effort("write", &user_jvm, std::fs::write(&user_jvm, &jvm_content));
+        std::fs::write(&user_jvm, &jvm_content)
+            .map_err(|e| format!("写入 {} 失败: {e}", user_jvm.display()))?;
         let mut c = Command::new(&java.path);
         c.arg(format!("@{}", user_jvm.to_string_lossy()))
             .arg(format!("@{}", args.display()))
@@ -975,13 +987,11 @@ pub async fn start_server(
         serde_json::json!({ "serverId": id, "taskId": task_id, "state": "running", "pid": pid, "code": null }),
     );
 
-    // mark started
-    {
-        if let Ok(mut s) = get_server(state, id) {
-            s.last_started = Some(crate::util::now_secs());
-            let _ = crate::util::log_best_effort("save_server", save_server(state, &s));
-        }
-    }
+    // mark started（读改写与配置更新在同一锁内）
+    let _ = crate::util::log_best_effort("mark_server_started", edit_server(state, id, |s| {
+        s.last_started = Some(crate::util::now_secs());
+        Ok(())
+    }));
 
     // stream logs in background
     let app2 = app.clone();

@@ -22,6 +22,8 @@ import type {
 } from "../types";
 import { useSlidingIndicator } from "../composables/useSlidingIndicator";
 import { showFrpFeatures } from "../composables/useDevFlags";
+import { useTimerScope } from "../composables/useTimerScope";
+import { copyText } from "../utils/clipboard";
 import {
   IconBox,
   IconCheck,
@@ -50,6 +52,7 @@ import { useQookixPrefsStore } from "../stores/qookixPrefs";
 import { PLAY_TYPES } from "../utils/qookix";
 
 const { listen } = useTauriListenerScope();
+const { delay } = useTimerScope();
 
 const router = useRouter();
 const { t, te } = useI18n();
@@ -723,9 +726,9 @@ async function leaveRoom() {
 async function copyRoomCode() {
   if (!tcRoomCodeFinal.value) return;
   try {
-    await navigator.clipboard.writeText(tcRoomCodeFinal.value);
+    await copyText(tcRoomCodeFinal.value);
     tcJoined.value = true;
-    setTimeout(() => (tcJoined.value = false), 1600);
+    delay(() => (tcJoined.value = false), 1600);
   } catch {
     // 忽略剪贴板失败
   }

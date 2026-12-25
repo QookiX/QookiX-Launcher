@@ -740,7 +740,7 @@ export const api = {
     invoke<{ folders: { name: string; exists: boolean }[] }>("list_hosted_server_folders", { id }),
   listHostedServerFiles: (id: string, sub: string) =>
     invoke<{
-      files: { name: string; path: string; size: number; modified: number; isDir: boolean; icon: string | null }[];
+      files: { name: string; size: number; modified: number; isDir: boolean; icon: string | null }[];
     }>("list_hosted_server_files", { id, sub }),
   listHostedServerConfigFiles: (id: string) =>
     invoke<{ name: string; rel: string; size: number; modified: number }[]>(

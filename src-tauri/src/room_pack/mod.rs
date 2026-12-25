@@ -690,29 +690,30 @@ pub async fn qookix_pack_pull(
                 &[],
             )?;
 
-            // 节点要几秒才能和房主握手，失败就重试几次，别一次失败就报错
-            let mut forward_err = None;
-            for _ in 0..8 {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                if !node.is_running()? {
-                    return Err("EasyTier 节点在连接房主前退出".into());
-                }
-                match net::port_forward(
-                    &cli,
-                    rpc_port,
-                    local_port,
-                    &net_info.vip,
-                    net_info.http_port,
-                ).await {
-                    Ok(()) => {
-                        forward_err = None;
-                        break;
+            // 节点握手重试：指数退避 + 总时限，避免房主不在线时固定盲等 16 秒。
+            let dial = async {
+                let mut forward_err = None;
+                for delay in [1u64, 2, 4, 8] {
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    if !node.is_running()? {
+                        return Err("EasyTier 节点在连接房主前退出".to_string());
                     }
-                    Err(e) => forward_err = Some(e),
+                    match net::port_forward(
+                        &cli,
+                        rpc_port,
+                        local_port,
+                        &net_info.vip,
+                        net_info.http_port,
+                    ).await {
+                        Ok(()) => return Ok(()),
+                        Err(e) => forward_err = Some(e),
+                    }
                 }
-            }
-            if let Some(e) = forward_err {
-                return Err(format!("连不上房主：{e}"));
+                Err(format!("连不上房主：{}", forward_err.unwrap_or_default()))
+            };
+            match tokio::time::timeout(std::time::Duration::from_secs(20), dial).await {
+                Ok(result) => result?,
+                Err(_) => return Err("连接房主超时，已停止重试".into()),
             }
             (format!("http://127.0.0.1:{local_port}"), net_info.token.clone(), Some(node))
         }

@@ -15,6 +15,7 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
   let ro: ResizeObserver | null = null;
   let currentSrc: string | null = null;
   let loadGeneration = 0;
+  let capeGeneration = 0;
   const animation = ref<AnimationKind>("idle");
   const autoRotate = ref(false);
   const model = ref<ModelKind>("default");
@@ -77,7 +78,8 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
       // 早退、不重建几何体，于是 model（slim/classic 胳膊宽度）不会变。
       // 先清空再带 model 重新加载，强制走重建路径，预览才会跟着切纤细/经典。
       viewer.loadSkin(null);
-      if (generation === loadGeneration) await viewer.loadSkin(src, { model: m });
+      await viewer.loadSkin(src, { model: m });
+      if (generation !== loadGeneration) await viewer.loadSkin(currentSrc, { model: model.value });
     } catch {
       /* ignore */
     }
@@ -96,9 +98,11 @@ export function useSkinRenderer(canvasRef: Ref<HTMLCanvasElement | null>) {
   async function loadCape(src: string | null): Promise<void> {
     if (!viewer) init();
     if (!viewer) return;
+    const generation = ++capeGeneration;
     try {
       if (src) {
         await viewer.loadCape(src);
+        if (generation !== capeGeneration) await viewer.loadCape(null);
       } else {
         viewer.loadCape(null);
       }

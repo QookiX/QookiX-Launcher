@@ -16,6 +16,7 @@ import { useI18n } from "vue-i18n";
 import { shimuErrorMessage, useShimuStore } from "../../stores/shimu";
 import { qookixErrorMessage, useQookixStore } from "../../stores/qookix";
 import { showFrpFeatures } from "../../composables/useDevFlags";
+import { copyText } from "../../utils/clipboard";
 
 const settings = useSettingsStore();
 const { t } = useI18n();
@@ -304,7 +305,7 @@ async function refresh2faStatus() {
 async function copyRecoveryCodes() {
   if (!tfaRecovery.value.length) return;
   try {
-    await navigator.clipboard.writeText(tfaRecovery.value.join("\n"));
+    await copyText(tfaRecovery.value.join("\n"));
     message.success(t("qookix.twofa.copied"));
   } catch {
     /* 剪贴板不可用时不提示 */

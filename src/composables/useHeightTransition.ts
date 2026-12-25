@@ -60,6 +60,7 @@ export function useHeightTransition(options: HeightTransitionOptions = {}) {
       clearTimeout(timer);
       el._htCancel = undefined;
       clean();
+      done();
     };
     el.addEventListener("transitionend", onEnd);
   }

@@ -50,7 +50,7 @@ jobs:
           path: |
             /var/cache/apt/archives
             /var/lib/apt/lists
-          key: apt-webkit-ubuntu2204-${{ hashFiles('.github/workflows/build.yml') }}
+          key: apt-webkit-ubuntu2204-v1
           restore-keys: apt-webkit-ubuntu2204-
 
       - name: Install Linux system dependencies
@@ -90,7 +90,7 @@ jobs:
         run: |
           npm ci
           npm test
-          npm run build
+          npx vue-tsc --noEmit
 
       - name: Validate source versions against the release tag
         shell: bash
@@ -151,7 +151,7 @@ jobs:
           path: |
             /var/cache/apt/archives
             /var/lib/apt/lists
-          key: apt-webkit-ubuntu2204-${{ hashFiles('.github/workflows/build.yml') }}
+          key: apt-webkit-ubuntu2204-v1
           restore-keys: apt-webkit-ubuntu2204-
 
       - name: Install Linux system dependencies
@@ -212,6 +212,7 @@ jobs:
           # path made run-tauri.mjs think signing was enabled while the file
           # was missing, so sign-windows.ps1 silently produced unsigned builds.
           QOOKIX_CERT_PFX: ${{ runner.os == 'Windows' && steps.signing.outputs.available == 'true' && format('{0}/qookix.pfx', runner.temp) || '' }}
+          QOOKIX_REQUIRE_SIGNING: ${{ runner.os == 'Windows' && '1' || '' }}
           QOOKIX_CERT_PASSWORD: ${{ secrets.QOOKIX_CERT_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

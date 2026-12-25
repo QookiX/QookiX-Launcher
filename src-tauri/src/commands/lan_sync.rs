@@ -5,6 +5,9 @@ use crate::state::AppState;
 use serde_json::json;
 use tauri::State;
 
+/// 启动流程跨 await，必须 single-flight，避免并发调用各自启动服务后互相泄漏。
+static LAN_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 启动局域网同步服务，返回 { ip, port, token, qrUrl, ips }。
 ///
 /// 前端拿到 qrUrl 后用 qrcode JS 库渲染二维码；
@@ -14,6 +17,7 @@ pub async fn lan_sync_start(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
+    let _start_guard = LAN_START_LOCK.lock().await;
     // 已在运行？先关旧的
     {
         let mut guard = state.lan_sync.lock().unwrap_or_else(|e| e.into_inner());

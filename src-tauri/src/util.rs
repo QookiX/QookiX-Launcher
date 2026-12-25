@@ -96,23 +96,40 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+/// 诊断日志文件路径（应用数据目录，带轮转）。
+pub fn log_file_path() -> std::path::PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from)
+    }
+    .unwrap_or_else(std::env::temp_dir);
+    base.join("QookiX-Launcher").join("diagnostics.log")
+}
+
 /// 落盘诊断日志（追加写）。
 /// Windows 上打包为 GUI 子系统，没有控制台，`eprintln!` 的输出用户看不到，
-/// 所以排查线上问题时改为写文件：%TEMP%/qookix-install-debug.log
+/// 所以排查线上问题时改为写应用数据目录下的 diagnostics.log。
 pub fn log_line(msg: &str) {
-    let path = std::env::temp_dir().join("qookix-install-debug.log");
+    let path = log_file_path();
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) {
+        let _ = std::fs::rename(&path, dir.join("diagnostics.log.1"));
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let line = format!("[{now}] {msg}\n");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        use std::io::Write;
-        let _ = f.write_all(line.as_bytes());
+    let line = format!("[{now}] {}\n", crate::diagnostics::redact(msg).0);
+    if std::fs::create_dir_all(&dir).is_ok() {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
     }
 }
 

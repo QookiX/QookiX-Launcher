@@ -8,6 +8,7 @@
 import { ref, onMounted, onUnmounted, computed } from "vue";
 import QRCode from "qrcode";
 import { useTauriListenerScope } from "../composables/tauriListeners";
+import { fmtBytes } from "../utils/format";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
@@ -50,18 +51,6 @@ let lastTick = { at: 0, bytes: 0 };
 /// 靠这个把「准备中」的卡片清掉，不然它会一直挂在那
 let lastEventAt = 0;
 let staleTimer: number | undefined;
-
-function humanBytes(n: number): string {
-  if (!n || n < 0) return "0 B";
-  const u = ["B", "KB", "MB", "GB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < u.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
-}
 
 const activePercent = computed(() => {
   const a = active.value;
@@ -324,12 +313,12 @@ onUnmounted(() => {
           </div>
 
           <div class="ls-tr-meta">
-            <span>{{ humanBytes(active.bytesDone) }} / {{ humanBytes(active.bytesTotal) }}</span>
+            <span>{{ fmtBytes(active.bytesDone) }} / {{ fmtBytes(active.bytesTotal) }}</span>
             <span>{{ activePercent }}%</span>
           </div>
 
           <div class="ls-tr-sub">
-            <span v-if="speedBps > 0">{{ t("settings.lanSync.speedLabel") }} {{ humanBytes(speedBps) }}/s</span>
+            <span v-if="speedBps > 0">{{ t("settings.lanSync.speedLabel") }} {{ fmtBytes(speedBps) }}/s</span>
             <span v-if="activeEta">{{ t("settings.lanSync.leftLabel") }} {{ activeEta }}</span>
           </div>
 
@@ -355,7 +344,7 @@ onUnmounted(() => {
               {{ r.phase === "error" ? "✕" : "✓" }}
             </span>
             <span class="ls-tr-item-name">{{ r.instanceName }}</span>
-            <span class="ls-tr-item-size">{{ humanBytes(r.bytesTotal || r.bytesDone) }}</span>
+            <span class="ls-tr-item-size">{{ fmtBytes(r.bytesTotal || r.bytesDone) }}</span>
             <span v-if="r.phase === 'error' && r.message" class="ls-tr-item-err">{{ r.message }}</span>
           </div>
         </div>

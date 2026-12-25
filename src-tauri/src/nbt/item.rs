@@ -318,6 +318,7 @@ pub fn save_item(
     index: usize,
     item: &Json,
 ) -> Result<String, String> {
+    super::player::validate_player_id(uuid)?;
     let key = if container == "enderChest" {
         "EnderItems"
     } else {

@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { IconBox, IconCheck, IconClock, IconCopy, IconDownload, IconStar, IconStarFilled } from "./icons";
 import { translateCategory } from "../utils/categories";
 import { fmtRelative as fmtDate, fmtCount as fmt } from "../utils/format";
+import { copyText } from "../utils/clipboard";
 import type { ProjectHit } from "../types";
 import { useI18n } from "vue-i18n";
 
@@ -51,7 +52,7 @@ const iconError = ref(false);
 const copied = ref(false);
 async function copyName() {
   try {
-    await navigator.clipboard.writeText(props.project.title);
+    await copyText(props.project.title);
     copied.value = true;
     setTimeout(() => (copied.value = false), 1500);
   } catch {

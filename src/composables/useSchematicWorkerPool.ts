@@ -33,6 +33,8 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
   let initialization: { resolve: () => void; reject: (error: Error) => void } | undefined;
   let initializationTimeout: ReturnType<typeof setTimeout> | undefined;
   let closed: Error | undefined;
+  let currentPalette: BlockState[] | undefined;
+  let currentResourceBase: string | undefined;
   const maxQueued = 24;
 
   function close(error: Error) {
@@ -52,6 +54,17 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
     queue.length = 0;
     ready.clear();
     running.clear();
+  }
+
+  function spawnWorker(): Worker {
+    const worker = new Worker(new URL("./schematicMeshWorker.ts", import.meta.url), { type: "module" });
+    workers.push(worker);
+    worker.onmessage = (event) => handleWorkerMessage(worker, event);
+    worker.onerror = (event) => close(new Error(event.message || "Schematic worker failed"));
+    worker.onmessageerror = () => close(new Error("Invalid schematic worker response"));
+    worker.postMessage({ type: "init", resourceBase: currentResourceBase });
+    if (currentPalette) worker.postMessage({ type: "palette", palette: currentPalette });
+    return worker;
   }
 
   function handleWorkerMessage(worker: Worker, event: MessageEvent) {
@@ -89,7 +102,22 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
   }
 
   function sendToWorker(worker: Worker, task: PendingTask) {
-    const timeout = setTimeout(() => close(new Error("Schematic mesh worker timed out")), MESH_TIMEOUT_MS);
+    const timeout = setTimeout(() => {
+      // 单个慢区块只替换它自己的 worker，不连带毁掉整次预览。
+      clearTimeout(timeout);
+      const active = running.get(worker);
+      if (!active || active.timeout !== timeout) return;
+      running.delete(worker);
+      ready.delete(worker);
+      const i = idle.indexOf(worker);
+      if (i >= 0) idle.splice(i, 1);
+      const w = workers.indexOf(worker);
+      if (w >= 0) workers.splice(w, 1);
+      worker.terminate();
+      active.task.reject(new Error("Schematic mesh worker timed out"));
+      // 只有还有积压任务时才重建，避免最后一个任务超时后无限生成空 worker。
+      if (!closed && (queue.length > 0 || running.size > 0)) spawnWorker();
+    }, MESH_TIMEOUT_MS);
     running.set(worker, { task, timeout });
     // 只传 16 KiB 的方块数据（+ 邻块边界）；调色板每个 worker 只收一次
     // （否则每块重传一份，一份一千多个对象，几千个区块下来光复制就是几十万次对象拷贝）
@@ -112,6 +140,7 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
 
   function setPalette(palette: BlockState[]) {
     if (closed) throw closed;
+    currentPalette = palette;
     for (const worker of workers) {
       try {
         worker.postMessage({ type: "palette", palette });
@@ -125,6 +154,7 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
   function init(resourceBase?: string): Promise<void> {
     if (closed) return Promise.reject(closed);
     if (initialized) return initialized;
+    currentResourceBase = resourceBase;
     initialized = new Promise((resolve, reject) => {
       initialization = { resolve, reject };
       initializationTimeout = setTimeout(
@@ -133,14 +163,7 @@ export function createSchematicWorkerPool(size: number): SchematicWorkerPool {
       );
       try {
         if (!Number.isInteger(size) || size < 1) throw new Error("Schematic worker count must be positive");
-        for (let i = 0; i < size; i++) {
-          const worker = new Worker(new URL("./schematicMeshWorker.ts", import.meta.url), { type: "module" });
-          workers.push(worker);
-          worker.onmessage = (event) => handleWorkerMessage(worker, event);
-          worker.onerror = (event) => close(new Error(event.message || "Schematic worker failed"));
-          worker.onmessageerror = () => close(new Error("Invalid schematic worker response"));
-          worker.postMessage({ type: "init", resourceBase });
-        }
+        for (let i = 0; i < size; i++) spawnWorker();
       } catch (error) {
         close(error instanceof Error ? error : new Error(String(error)));
       }

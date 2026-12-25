@@ -26,7 +26,15 @@ const ROOMS_EVERY: u64 = 30;
 const ROOM_EVERY: u64 = 40;
 
 pub fn start_background(app: tauri::AppHandle) {
+    crate::curseforge::set_app_handle(app.clone());
     tauri::async_runtime::spawn(async move {
+        {
+            let state = app.state::<AppState>();
+            if state.qookix().logged_in() {
+                // 启动恢复会话：本地无缓存 Key 时才拉一次（force = false，省配额）。
+                let _ = crate::curseforge::sync_server_key(&state, false).await;
+            }
+        }
         let mut last_presence = 0u64;
         let mut last_notify = 0u64;
         let mut last_friends = 0u64;
@@ -163,7 +171,7 @@ pub fn start_share_task(
     app: tauri::AppHandle,
     generation: uuid::Uuid,
     cancel: Arc<AtomicBool>,
-    room_id: String,
+    mut room_id: String,
     mut code: String,
     title: String,
     visibility: String,
@@ -216,7 +224,14 @@ pub fn start_share_task(
                         if members_ready {
                             body["members"] = json!(&members);
                         }
-                        let _ = api::post_for_session(&state, generation, "/api/v1/rooms", body).await;
+                        if let Ok(response) = api::post_for_session(&state, generation, "/api/v1/rooms", body).await {
+                            let new_id = response
+                                .get("room").and_then(|r| r.get("id")).and_then(serde_json::Value::as_str)
+                                .or_else(|| response.get("id").and_then(serde_json::Value::as_str));
+                            if let Some(id) = new_id {
+                                room_id = id.to_string();
+                            }
+                        }
                     } else {
                         // 成员列表：拿到 profiles 才带（即使为空），否则保留后端旧快照
                         let mut hb = json!({ "room_id": &room_id });

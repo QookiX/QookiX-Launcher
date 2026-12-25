@@ -3,7 +3,8 @@ use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use sha2::Digest;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tar::Archive;
 use tauri::{Emitter, Manager};
@@ -128,6 +129,12 @@ fn flatten_package(dir: &Path) -> Option<PathBuf> {
         if let Ok(entries) = std::fs::read_dir(&cur) {
             for entry in entries.flatten() {
                 let path = entry.path();
+                if std::fs::symlink_metadata(&path)
+                    .map(|m| crate::fsutil::is_link_or_reparse_point(&m))
+                    .unwrap_or(true)
+                {
+                    continue;
+                }
                 if path.is_dir() {
                     stack.push(path);
                 } else if path
@@ -148,6 +155,12 @@ fn flatten_package(dir: &Path) -> Option<PathBuf> {
             if let Ok(entries) = std::fs::read_dir(&src) {
                 for entry in entries.flatten() {
                     let from = entry.path();
+                    if std::fs::symlink_metadata(&from)
+                        .map(|m| crate::fsutil::is_link_or_reparse_point(&m))
+                        .unwrap_or(true)
+                    {
+                        continue;
+                    }
                     let to = dir.join(entry.file_name());
                     if to.exists() {
                         let _ = std::fs::remove_dir_all(&to).or_else(|_| std::fs::remove_file(&to));
@@ -185,6 +198,32 @@ fn extract_exe_icon_impl(exe: &Path) -> Option<String> {
     use windows_sys::Win32::UI::Shell::ExtractIconExW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
+    struct IconGuard {
+        large: HICON,
+        small: HICON,
+        info: Option<ICONINFO>,
+    }
+    impl Drop for IconGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.large.is_null() {
+                    let _ = DestroyIcon(self.large);
+                }
+                if !self.small.is_null() {
+                    let _ = DestroyIcon(self.small);
+                }
+                if let Some(info) = self.info {
+                    if !info.hbmColor.is_null() {
+                        let _ = DeleteObject(info.hbmColor as _);
+                    }
+                    if !info.hbmMask.is_null() {
+                        let _ = DeleteObject(info.hbmMask as _);
+                    }
+                }
+            }
+        }
+    }
+
     // 转为 UTF-16 宽字符路径
     let wide: Vec<u16> = exe
         .to_string_lossy()
@@ -197,6 +236,7 @@ fn extract_exe_icon_impl(exe: &Path) -> Option<String> {
         let mut icon_small: HICON = std::ptr::null_mut();
         // 大图标索引 0，小图标索引 1
         let n = ExtractIconExW(wide.as_ptr(), 0, &mut icon_large, &mut icon_small, 1);
+        let mut guard = IconGuard { large: icon_large, small: icon_small, info: None };
         if n == 0 {
             return None;
         }
@@ -211,25 +251,22 @@ fn extract_exe_icon_impl(exe: &Path) -> Option<String> {
 
         let mut info: ICONINFO = zeroed();
         if GetIconInfo(hicon, &mut info) == 0 {
-            let _ = DestroyIcon(hicon);
             return None;
         }
+        guard.info = Some(info);
         let hbm: HBITMAP = info.hbmColor;
         if hbm.is_null() {
-            let _ = DestroyIcon(hicon);
             return None;
         }
 
         let mut bm: BITMAP = zeroed();
         let bm_size = size_of::<BITMAP>() as i32;
         if GetObjectW(hbm as _, bm_size, &mut bm as *mut _ as *mut _) == 0 {
-            let _ = DestroyIcon(hicon);
             return None;
         }
         let w = bm.bmWidth as u32;
         let h = bm.bmHeight as u32;
         if w == 0 || h == 0 {
-            let _ = DestroyIcon(hicon);
             return None;
         }
 
@@ -245,7 +282,6 @@ fn extract_exe_icon_impl(exe: &Path) -> Option<String> {
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         let dc = CreateCompatibleDC(std::ptr::null_mut());
         if dc.is_null() {
-            let _ = DestroyIcon(hicon);
             return None;
         }
         let got = GetDIBits(
@@ -259,7 +295,6 @@ fn extract_exe_icon_impl(exe: &Path) -> Option<String> {
         );
         let _ = DeleteDC(dc);
         if got == 0 {
-            let _ = DestroyIcon(hicon);
             return None;
         }
 
@@ -305,11 +340,12 @@ fn install_dir() -> Option<PathBuf> {
 }
 
 /// 从 GitHub 最新 release 中解析适用于 Windows 的安装包下载地址（带代理回退）
-async fn fetch_windows_asset_url(client: &reqwest::Client) -> Result<String, String> {
+async fn fetch_windows_asset_url(client: &reqwest::Client) -> Result<(String, String), String> {
     #[derive(Deserialize)]
     struct ReleaseAsset {
         name: String,
         browser_download_url: String,
+        digest: Option<String>,
     }
     #[derive(Deserialize)]
     struct Release {
@@ -349,8 +385,15 @@ async fn fetch_windows_asset_url(client: &reqwest::Client) -> Result<String, Str
             .into_iter()
             .find(|a| a.name.contains("windows-x86_64-pkg.tar.gz"))
         {
+            let digest = asset
+                .digest
+                .as_deref()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(|d| d.trim().to_ascii_lowercase())
+                .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| "陶瓦联机发布资产缺少有效的 SHA-256 摘要，拒绝下载".to_string())?;
             // 返回原始 GitHub 下载地址，实际下载时再套代理链以便回退
-            return Ok(asset.browser_download_url);
+            return Ok((asset.browser_download_url, digest));
         }
         return Err("未找到适用于 Windows 的陶瓦联机安装包".to_string());
     }
@@ -546,7 +589,7 @@ pub async fn terracotta_download(
         .await
         .map_err(|e| format!("创建安装目录失败: {e}"))?;
 
-    let url = fetch_windows_asset_url(&state.client).await?;
+    let (url, expected_sha256) = fetch_windows_asset_url(&state.client).await?;
 
     let tmp = dir.join("terracotta.pkg.tar.gz.part");
     let _ = tokio::fs::remove_file(&tmp).await;
@@ -622,6 +665,19 @@ pub async fn terracotta_download(
             "下载陶瓦联机失败（直连与加速镜像均不可用）: {last_err}"
         ));
     }
+    // 代理可能返回任意内容：解压前必须用 GitHub release 的 digest 校验整包。
+    let mut hasher = sha2::Sha256::new();
+    let mut downloaded = std::fs::File::open(&tmp)
+        .map_err(|e| format!("读取下载文件失败: {e}"))?;
+    std::io::copy(&mut downloaded, &mut hasher)
+        .map_err(|e| format!("校验下载文件失败: {e}"))?;
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected_sha256 {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!(
+            "陶瓦联机安装包校验失败（期望 {expected_sha256}，实际 {actual}），已拒绝安装"
+        ));
+    }
     let gz_path = dir.join("terracotta.pkg.tar.gz");
     tokio::fs::rename(&tmp, &gz_path)
         .await
@@ -639,9 +695,42 @@ pub async fn terracotta_download(
     let file = std::fs::File::open(&gz_path).map_err(|e| format!("打开安装包失败: {e}"))?;
     let gz = GzDecoder::new(file);
     let mut archive = Archive::new(gz);
-    archive
-        .unpack(&dir)
-        .map_err(|e| format!("解压陶瓦联机失败: {e}"))?;
+    const MAX_ENTRIES: usize = 50_000;
+    const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+    let mut entries = 0usize;
+    let mut unpacked = 0u64;
+    for entry in archive
+        .entries()
+        .map_err(|e| format!("读取陶瓦联机归档失败: {e}"))?
+    {
+        let mut entry = entry.map_err(|e| format!("解压陶瓦联机失败: {e}"))?;
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() || kind.is_hard_link() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .map_err(|e| format!("归档条目路径无效: {e}"))?
+            .into_owned();
+        if rel.components().any(|c| {
+            matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))
+        }) {
+            return Err(format!("归档包含越界路径，拒绝解压: {}", rel.display()));
+        }
+        entries += 1;
+        if entries > MAX_ENTRIES {
+            return Err("陶瓦联机归档条目过多，拒绝解压".into());
+        }
+        unpacked = unpacked
+            .saturating_add(entry.header().size().unwrap_or(0))
+            .saturating_add(4096);
+        if unpacked > MAX_UNPACKED {
+            return Err("陶瓦联机归档解压后体积过大，拒绝解压".into());
+        }
+        entry
+            .unpack_in(&dir)
+            .map_err(|e| format!("解压陶瓦联机失败: {e}"))?;
+    }
     let _ = std::fs::remove_file(&gz_path);
 
     // 若解压到了子目录则提升到根目录，并重新定位 exe

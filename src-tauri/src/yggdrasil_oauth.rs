@@ -218,7 +218,7 @@ pub async fn yggdrasil_oauth_start(app_state: tauri::State<'_, AppState>) -> Res
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     {
-        let mut pending = app_state.ygg_oauth.lock().unwrap();
+        let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
         let next = YggOauthPending {
             pending_state: Some((id.clone(), now_secs() + STATE_TTL)),
             device_flow,
@@ -263,7 +263,7 @@ pub async fn yggdrasil_oauth_start(app_state: tauri::State<'_, AppState>) -> Res
     }
     let interval = data.get("interval").and_then(Value::as_u64).unwrap_or(5).clamp(1, 60);
     let expires_in = data.get("expires_in").and_then(Value::as_u64).unwrap_or(300).clamp(1, STATE_TTL);
-    let mut pending = app_state.ygg_oauth.lock().unwrap();
+    let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
     pending.check_callback(&id)?;
     let mut next = pending.clone();
     next.pending_state = Some((id.clone(), now_secs() + expires_in));
@@ -283,7 +283,7 @@ pub async fn yggdrasil_oauth_poll(app_state: tauri::State<'_, AppState>, state: 
     let lock = app_state.jobs.download_lock(app_state.root.join("littleskin-device-auth"));
     let Ok(_guard) = lock.try_lock() else { return Ok(json!({ "status": "pending" })); };
     let (code, client_id) = {
-        let mut pending = app_state.ygg_oauth.lock().unwrap();
+        let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
         pending.check_callback(&state)?;
         let device = pending.device.as_mut().ok_or("LittleSkin 设备授权已失效，请重新开始")?;
         if now_secs() < device.poll_after {
@@ -300,11 +300,11 @@ pub async fn yggdrasil_oauth_poll(app_state: tauri::State<'_, AppState>, state: 
         ]).send().await.map_err(|err| format!("查询设备授权失败: {err}"))?;
     let status = response.status();
     let data = oauth_json(response).await?;
-    app_state.ygg_oauth.lock().unwrap().check_callback(&state)?;
+    app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner()).check_callback(&state)?;
     match data.get("error").and_then(Value::as_str) {
         Some("authorization_pending") => return Ok(json!({ "status": "pending" })),
         Some("slow_down") => {
-            let mut pending = app_state.ygg_oauth.lock().unwrap();
+            let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
             pending.check_callback(&state)?;
             if let Some(device) = &mut pending.device {
                 device.interval += 5;
@@ -325,7 +325,7 @@ pub async fn yggdrasil_oauth_poll(app_state: tauri::State<'_, AppState>, state: 
 
 #[tauri::command]
 pub fn yggdrasil_oauth_cancel(app_state: tauri::State<'_, AppState>, state: String) -> Result<(), String> {
-    let mut pending = app_state.ygg_oauth.lock().unwrap();
+    let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
     let matches = pending.pending_state.as_ref().is_some_and(|(id, _)| id == &state)
         || pending.selection.as_ref().is_some_and(|flow| flow.authorization_id == state);
     if matches {
@@ -355,7 +355,7 @@ pub async fn yggdrasil_oauth_complete(
     }
     // state 必须与发起时一致（防 CSRF / 回调来源校验）
     {
-        let pending = app_state.ygg_oauth.lock().unwrap();
+        let pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
         pending.check_callback(&state)?;
         if pending.device_flow {
             return Err("LittleSkin 设备授权无需回调地址".into());
@@ -379,7 +379,7 @@ pub async fn yggdrasil_oauth_complete(
 async fn complete_with_token(app_state: &AppState, state: String, oauth_token: String)
     -> Result<YggOauthCompleteResult, String>
 {
-    app_state.ygg_oauth.lock().unwrap().check_callback(&state)?;
+    app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner()).check_callback(&state)?;
     // ---- 拉取用户名下全部角色档案 ----
     let resp = app_state
         .client
@@ -415,7 +415,7 @@ async fn complete_with_token(app_state: &AppState, state: String, oauth_token: S
 
     // 临时持有 OAuth token，清掉 pending_state（回调已用完）
     {
-        let mut pending = app_state.ygg_oauth.lock().unwrap();
+        let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
         pending.check_callback(&state)?;
         let next = YggOauthPending {
             selection: Some(ProfileSelection {
@@ -454,7 +454,7 @@ pub async fn yggdrasil_oauth_add_account(
         return Err("缺少角色信息".into());
     }
     let oauth_token = {
-        let pending = app_state.ygg_oauth.lock().unwrap();
+        let pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
         pending.profile_selection(&authorization_id, &profile_id)?.oauth_token.clone()
     };
 
@@ -520,7 +520,7 @@ pub async fn yggdrasil_oauth_add_account(
         server: API_ROOT.to_string(),
         server_name: "LittleSkin".to_string(),
     };
-    let mut pending = app_state.ygg_oauth.lock().unwrap();
+    let mut pending = app_state.ygg_oauth.lock().unwrap_or_else(|e| e.into_inner());
     pending.profile_selection(&authorization_id, &profile_id)?;
     crate::accounts::save_account(app_state.inner(), &account)?;
     pending.selection = None;

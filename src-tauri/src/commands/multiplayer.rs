@@ -19,28 +19,33 @@ pub fn list_servers(state: State<AppState>, instance_id: String) -> Result<Value
     // 现代 Minecraft (1.20.5+) 使用 servers.json
     let json_path = dir.join("servers.json");
     if json_path.is_file() {
-        if let Ok(text) = std::fs::read_to_string(&json_path) {
-            if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(servers) = v.get("servers").and_then(|x| x.as_array()) {
-                    let list: Vec<Value> = servers
-                        .iter()
-                        .filter_map(|s| {
-                            let name = s.get("name").and_then(|x| x.as_str())?.to_string();
-                            let ip = s
-                                .get("ip")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            if ip.is_empty() {
-                                return None;
-                            }
-                            let icon = s.get("icon").and_then(|x| x.as_str()).map(|x| x.to_string());
-                            Some(json!({ "name": name, "address": ip, "icon": icon }))
-                        })
-                        .collect();
-                    return Ok(json!({ "servers": list }));
+        match std::fs::read_to_string(&json_path) {
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(v) => {
+                    if let Some(servers) = v.get("servers").and_then(|x| x.as_array()) {
+                        let list: Vec<Value> = servers
+                            .iter()
+                            .filter_map(|s| {
+                                let name = s.get("name").and_then(|x| x.as_str())?.to_string();
+                                let ip = s
+                                    .get("ip")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                if ip.is_empty() {
+                                    return None;
+                                }
+                                let icon = s.get("icon").and_then(|x| x.as_str()).map(|x| x.to_string());
+                                Some(json!({ "name": name, "address": ip, "icon": icon }))
+                            })
+                            .collect();
+                        return Ok(json!({ "servers": list }));
+                    }
+                    crate::util::log_line("[servers] servers.json 缺少 servers 数组");
                 }
-            }
+                Err(e) => crate::util::log_line(&format!("[servers] servers.json 解析失败: {e}")),
+            },
+            Err(e) => crate::util::log_line(&format!("[servers] 读取 servers.json 失败: {e}")),
         }
     }
 

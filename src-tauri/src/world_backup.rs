@@ -51,6 +51,9 @@ fn info_from_file(p: &Path) -> Option<BackupInfo> {
 
 /// 列出某个世界的全部备份（按修改时间倒序）
 pub fn list_backups(state: &AppState, instance_id: &str, world: &str) -> Vec<BackupInfo> {
+    if crate::instances::validate_instance_id(instance_id).is_err() {
+        return Vec::new();
+    }
     let dir = backups_dir(state, instance_id, world);
     let mut out: Vec<BackupInfo> = std::fs::read_dir(&dir)
         .map(|rd| {
@@ -122,6 +125,7 @@ fn archive_world(src: &Path, backups: &Path, world: &str) -> Result<BackupInfo, 
 
 /// 创建备份：把 `saves/<world>` 打包为 zip。返回备份信息。
 pub fn create_backup(state: &AppState, instance_id: &str, world: &str) -> Result<BackupInfo, String> {
+    crate::instances::validate_instance_id(instance_id)?;
     let _files = state.jobs.reserve_game_files(instance_id)?;
     if !crate::fsutil::is_safe_filename(world) {
         return Err("非法的世界目录名".into());
@@ -135,6 +139,7 @@ pub fn create_backup(state: &AppState, instance_id: &str, world: &str) -> Result
 
 /// 校验并暂存快照后，再替换当前世界。
 pub fn restore_backup(state: &AppState, instance_id: &str, world: &str, filename: &str) -> Result<(), String> {
+    crate::instances::validate_instance_id(instance_id)?;
     let _files = state.jobs.reserve_game_files(instance_id)?;
     if !crate::fsutil::is_safe_filename(world) || !crate::fsutil::is_safe_filename(filename) {
         return Err("非法的路径参数".into());
@@ -178,7 +183,7 @@ pub(crate) fn validate_staged_world(staged_world: &Path) -> Result<(), String> {
         .map_err(|e| format!("备份中的 level.dat 无效: {e}"))?;
     use crate::nbt::level::{get, world_data};
     let data = world_data(&root);
-    if !["LevelName", "RandomSeed", "WorldGenSettings", "SpawnX"].iter().any(|key| get(data, key).is_some()) {
+    if !["LevelName", "SpawnX"].iter().all(|key| get(data, key).is_some()) {
         return Err("备份中的 level.dat 缺少世界数据".into());
     }
 
@@ -212,6 +217,7 @@ fn replace_world(staged_world: &Path, dest: &Path, saves: &Path) -> Result<(), S
 
 /// 删除备份
 pub fn delete_backup(state: &AppState, instance_id: &str, world: &str, filename: &str) -> Result<(), String> {
+    crate::instances::validate_instance_id(instance_id)?;
     if !crate::fsutil::is_safe_filename(world) || !crate::fsutil::is_safe_filename(filename) {
         return Err("非法的路径参数".into());
     }
@@ -260,6 +266,7 @@ pub fn auto_backup_after_exit(
     auto_world: Option<&str>,
     launch_started_at: u64,
 ) -> Result<Vec<String>, String> {
+    crate::instances::validate_instance_id(instance_id)?;
     let _files = state.jobs.reserve_game_files(instance_id)?;
     let saves = state.instances_dir().join(instance_id).join("saves");
     if !saves.is_dir() {
@@ -340,7 +347,10 @@ mod tests {
     fn write_world(path: &Path, name: &str) {
         fs::create_dir_all(path.join("region")).unwrap();
         fs::write(path.join("region/r.0.0.mca"), name).unwrap();
-        let data = Value::Compound([("LevelName".into(), Value::String(name.into()))].into());
+        let data = Value::Compound([
+            ("LevelName".into(), Value::String(name.into())),
+            ("SpawnX".into(), Value::Int(0)),
+        ].into());
         let level = Value::Compound([("Data".into(), data)].into());
         crate::nbt::level::write_level(&path.join("level.dat"), &level).unwrap();
     }

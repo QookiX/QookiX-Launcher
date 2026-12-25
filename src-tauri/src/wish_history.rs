@@ -31,18 +31,24 @@ fn path(state: &AppState) -> std::path::PathBuf {
     state.root.join("wish_history.json")
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn history_guard() -> std::sync::MutexGuard<'static, ()> {
+    HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn read_all(state: &AppState) -> Vec<WishHistoryItem> {
-    let Ok(bytes) = std::fs::read(path(state)) else {
-        return Vec::new();
+fn read_all(state: &AppState) -> Result<Vec<WishHistoryItem>, String> {
+    let p = path(state);
+    let bytes = match std::fs::read(&p) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("读取历史失败: {e}")),
     };
-    serde_json::from_slice::<Vec<WishHistoryItem>>(&bytes).unwrap_or_default()
+    serde_json::from_slice::<Vec<WishHistoryItem>>(&bytes).map_err(|e| {
+        let backup = p.with_extension("json.corrupt");
+        let _ = std::fs::write(&backup, &bytes);
+        format!("历史文件损坏（已备份到 {}）: {e}", backup.display())
+    })
 }
 
 fn write_all(state: &AppState, mut items: Vec<WishHistoryItem>) -> Result<(), String> {
@@ -55,12 +61,14 @@ fn write_all(state: &AppState, mut items: Vec<WishHistoryItem>) -> Result<(), St
 
 #[tauri::command]
 pub fn wish_history_list(state: State<'_, AppState>) -> Result<Vec<WishHistoryItem>, String> {
-    Ok(read_all(&state))
+    let _guard = history_guard();
+    read_all(&state)
 }
 
 #[tauri::command]
 pub fn wish_history_save(state: State<'_, AppState>, item: WishHistoryItem) -> Result<(), String> {
-    let mut items = read_all(&state);
+    let _guard = history_guard();
+    let mut items = read_all(&state)?;
     if let Some(existing) = items.iter_mut().find(|x| x.id == item.id) {
         *existing = item;
     } else {
@@ -71,11 +79,13 @@ pub fn wish_history_save(state: State<'_, AppState>, item: WishHistoryItem) -> R
 
 #[tauri::command]
 pub fn wish_history_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let items = read_all(&state).into_iter().filter(|x| x.id != id).collect();
+    let _guard = history_guard();
+    let items = read_all(&state)?.into_iter().filter(|x| x.id != id).collect();
     write_all(&state, items)
 }
 
 #[tauri::command]
 pub fn wish_history_clear(state: State<'_, AppState>) -> Result<(), String> {
+    let _guard = history_guard();
     write_all(&state, Vec::new())
 }

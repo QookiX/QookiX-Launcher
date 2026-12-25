@@ -173,6 +173,16 @@ pub async fn post_public(state: &AppState, path: &str, body: Value) -> Result<Va
     send_raw(state, reqwest::Method::POST, path, &[], Some(&body), None).await
 }
 
+/// 公开 POST，带单次请求超时；用于令牌刷新等不能被共享 60s 超时拖死的路径。
+pub async fn post_public_timed(
+    state: &AppState,
+    path: &str,
+    body: Value,
+    timeout: std::time::Duration,
+) -> Result<Value, ApiError> {
+    send_raw_timed(state, reqwest::Method::POST, path, &[], Some(&body), None, Some(timeout)).await
+}
+
 /// 公开 GET（注册策略 / 服务状态等不需要登录的只读接口）
 pub async fn get_public(
     state: &AppState,
@@ -336,12 +346,26 @@ async fn refresh(state: &AppState, stale: &AuthRequest) -> Result<AuthRequest, A
     if refresh_token.is_empty() {
         return Err(ApiError::not_logged_in());
     }
-    let data = post_public(
-        state,
-        "/api/v1/auth/refresh",
-        json!({ "refresh_token": refresh_token }),
-    )
-    .await;
+    // 刷新请求必须快速失败并对瞬态错误退避重试，否则所有鉴权请求会被闸门堵住。
+    let body = json!({ "refresh_token": refresh_token });
+    let mut data = Err(ApiError::new(0, "refresh_unavailable", "刷新尚未执行"));
+    for attempt in 0..3u32 {
+        data = post_public_timed(
+            state,
+            "/api/v1/auth/refresh",
+            body.clone(),
+            std::time::Duration::from_secs(8),
+        )
+        .await;
+        let transient = match &data {
+            Err(e) => e.status == 0 || e.status == 429 || e.status >= 500,
+            Ok(_) => false,
+        };
+        if !transient || attempt == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1u64 << attempt)).await;
+    }
     state.qookix().check_generation(stale.generation)?;
     let data = match data {
         Err(err) if is_dead_token(&err.code) => {

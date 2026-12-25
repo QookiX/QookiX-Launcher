@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } 
 import { useI18n } from "vue-i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useTauriListenerScope } from "../composables/tauriListeners";
+import { useTimerScope } from "../composables/useTimerScope";
 import { useRouter } from "vue-router";
 import {
   NButton,
@@ -37,6 +38,7 @@ import { useSlidingIndicator } from "../composables/useSlidingIndicator";
 import type { PlaySession, TimelineShot, TimelineSnapshot } from "../types";
 
 const { listen } = useTauriListenerScope();
+const { delay } = useTimerScope();
 
 const { t } = useI18n();
 const message = useMessage();
@@ -722,7 +724,7 @@ function markFresh(before: Set<string>) {
   const next = new Set(freshIds.value);
   added.forEach((id) => next.add(id));
   freshIds.value = next;
-  window.setTimeout(() => {
+  delay(() => {
     const after = new Set(freshIds.value);
     added.forEach((id) => after.delete(id));
     freshIds.value = after;

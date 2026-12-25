@@ -20,7 +20,7 @@ tao = "0.35"
 wry = "0.55"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.21"
+base64 = "0.22"
 native-dialog = "0.7"
 
 [target.'cfg(windows)'.dependencies]

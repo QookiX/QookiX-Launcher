@@ -390,18 +390,20 @@ pub async fn collect_diagnostics(
 /// 把诊断报告另存为文件（用户自选路径）
 #[tauri::command]
 pub fn save_diagnostics_report(path: String, content: String) -> Result<(), String> {
+    use std::path::Component;
     let p = std::path::Path::new(&path);
-    // 报告是纯文本，拒绝写成可执行/脚本文件，避免命令被滥用投放恶意文件
-    let bad_ext = ["exe", "dll", "sys", "bat", "cmd", "ps1", "sh", "msi", "scr", "hta"];
-    if p.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| bad_ext.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+    if !p.is_absolute()
+        || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
+        return Err("只允许保存到用户选定的绝对路径".into());
+    }
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "txt" | "log" | "json" | "md") {
         return Err("诊断报告只能保存为文本文件".into());
     }
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    let parent = p.parent().ok_or("目标路径缺少父目录")?;
+    if !parent.is_dir() {
+        return Err("目标目录不存在".into());
     }
     std::fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }

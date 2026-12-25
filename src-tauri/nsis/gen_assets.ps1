@@ -17,7 +17,7 @@ function New-Sidebar {
     [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
   $g.FillRectangle($brush, 0, 0, $w, $h)
   # brand accent bar
-  $brand = [System.Drawing.Color]::FromArgb(0x2D, 0xD4, 0xBF)
+  $brand = [System.Drawing.Color]::FromArgb(0xE8, 0x9A, 0x4B)
   $g.FillRectangle((New-Object System.Drawing.SolidBrush($brand)), 0, $h - 6, $w, 6)
   # wordmark
   $sf = New-Object System.Drawing.StringFormat
@@ -36,7 +36,7 @@ function New-Header {
   $bmp = New-Object System.Drawing.Bitmap($w, $h)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.Clear([System.Drawing.Color]::FromArgb(0x20, 0x20, 0x2C))
-  $brand = [System.Drawing.Color]::FromArgb(0x2D, 0xD4, 0xBF)
+  $brand = [System.Drawing.Color]::FromArgb(0xE8, 0x9A, 0x4B)
   $g.FillRectangle((New-Object System.Drawing.SolidBrush($brand)), 0, 0, 4, $h)
   $f = New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold)
   $g.DrawString('QookiX', $f, [System.Drawing.Brushes]::White, 10, 18)

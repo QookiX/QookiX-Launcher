@@ -31,6 +31,7 @@ import {
   IconMinimize,
 } from "../components/icons";
 import { useInstancesStore } from "../stores/instances";
+import { copyText as copyTextToClipboard } from "../utils/clipboard";
 
 const { t } = useI18n();
 const message = useMessage();
@@ -1294,7 +1295,7 @@ function describeStruct(s: { type: string; x: number; z: number }): Picked {
 
 async function copyText(text: string, ok: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (!await copyTextToClipboard(text)) throw new Error("copy failed");
     message.success(ok);
   } catch {
     message.error(t("seedMap.copyFailed"));

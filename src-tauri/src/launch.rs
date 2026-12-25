@@ -1252,7 +1252,13 @@ fn build_args(ctx: &LaunchContext) -> Vec<String> {
     if let Some(legacy) = &ctx.version_json.minecraft_arguments {
         game_args.extend(crate::util::split_quoted_args(legacy).into_iter().map(|s| substitute(&s, ctx, &mut features)));
     }
-    game_args.extend(crate::util::split_quoted_args(&settings.game_args));
+    let extra_game_args = ctx
+        .instance
+        .game_args
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&settings.game_args);
+    game_args.extend(crate::util::split_quoted_args(extra_game_args));
 
     // quick play: directly join a singleplayer world (Minecraft 1.20.2+)
     if let Some(world) = &ctx.world {

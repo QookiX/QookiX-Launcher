@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, inject } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount, inject } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -110,12 +110,14 @@ async function toggleMax() {
   maximized.value = await win.isMaximized();
 }
 
+let unlistenResized: (() => void) | undefined;
 onMounted(async () => {
   maximized.value = await win.isMaximized();
-  win.onResized(() => {
+  unlistenResized = await win.onResized(() => {
     win.isMaximized().then((m) => (maximized.value = m));
   });
 });
+onBeforeUnmount(() => unlistenResized?.());
 </script>
 
 <template>

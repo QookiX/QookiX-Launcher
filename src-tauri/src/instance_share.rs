@@ -651,7 +651,16 @@ fn write_dir_to_zip(
     for e in rd.flatten() {
         let p = e.path();
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !crate::fsutil::is_portable_filename(&name) {
+            continue;
+        }
         let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        if std::fs::symlink_metadata(&p)
+            .map(|m| crate::fsutil::is_link_or_reparse_point(&m))
+            .unwrap_or(true)
+        {
+            continue;
+        }
         if p.is_dir() {
             write_dir_to_zip(zw, &p, &rel)?;
         } else if p.is_file() {

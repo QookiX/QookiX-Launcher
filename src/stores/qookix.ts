@@ -13,6 +13,7 @@ import i18n from "../i18n";
 import { api } from "../api";
 import { notifyError } from "../composables/notify";
 import { notifyOs } from "../utils/osNotify";
+import { apiErrorCode } from "../utils/apiError";
 
 let profilesRevision = 0;
 import type {
@@ -142,24 +143,25 @@ export const useQookixStore = defineStore("qookix", {
     /** 应用启动时调用一次：读登录态并注册后台事件 */
     async init() {
       if (this.initialized) return;
+      const unlistens: Array<() => void> = [];
       try {
       await this.refreshStatus();
-      await listen<QookixNotifications>("qookix://notifications", (e) => {
+      unlistens.push(await listen<QookixNotifications>("qookix://notifications", (e) => {
         this.mergeNotifications(e.payload);
-      });
-      await listen<{ friends: QookixFriend[] }>("qookix://friends", (e) => {
+      }));
+      unlistens.push(await listen<{ friends: QookixFriend[] }>("qookix://friends", (e) => {
         this.friends = e.payload?.friends ?? [];
         void this.loadProfiles();
-      });
+      }));
       // 后台每 30 秒对账一次房间目录：被管理员下架 / 房主停止分享 / 心跳超时
       // 的房间要及时从列表里消失，不能等用户手动点刷新。
-      await listen<{ rooms: QookixRoom[] }>("qookix://rooms", (e) => {
+      unlistens.push(await listen<{ rooms: QookixRoom[] }>("qookix://rooms", (e) => {
         this.rooms = e.payload?.rooms ?? [];
-      });
-      await listen<QookixStatus>("qookix://session", (e) => {
+      }));
+      unlistens.push(await listen<QookixStatus>("qookix://session", (e) => {
         this.status = e.payload ?? { ...EMPTY_STATUS };
-      });
-      await listen<{ sharing: boolean; reason?: string | null }>("qookix://share", (e) => {
+      }));
+      unlistens.push(await listen<{ sharing: boolean; reason?: string | null }>("qookix://share", (e) => {
         const reason = e.payload?.reason;
         if (reason) {
           // 房间被下架 / 关闭时用户没有点任何按钮，必须主动告知
@@ -172,18 +174,20 @@ export const useQookixStore = defineStore("qookix", {
           notifyError(i18n.global.t(key[reason] ?? "qookix.err.roomGone"));
         }
         void this.refreshStatus();
-      });
+      }));
       this.initialized = true;
       } catch {
-        // 监听注册失败不吞掉状态：下次 init() 可重试，避免推送永久缺失
+        // 监听注册失败时释放已注册的部分，避免下次 init() 重复订阅
+        unlistens.forEach((unlisten) => unlisten());
         this.initialized = false;
       }
     },
     async refreshStatus() {
       try {
         this.status = await api.qookixStatus();
-      } catch {
-        this.status = { ...EMPTY_STATUS };
+      } catch (e) {
+        // 网络抖动不应把已登录用户误判为掉线；只有明确的未登录错误才清空。
+        if (apiErrorCode(e) === "not_logged_in") this.status = { ...EMPTY_STATUS };
       }
     },
     /** 登录成功返回 null；账号开了 2FA 时返回 challenge，由弹窗继续第二步 */

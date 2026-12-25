@@ -168,7 +168,7 @@ fn save_auth(state: &AppState, auth: &ShimuAuth) -> Result<(), String> {
 }
 
 fn clear_session(state: &AppState, request: Option<&RequestAuth>) -> Result<(), String> {
-    let mut auth = state.shimu.lock().unwrap();
+    let mut auth = state.shimu.lock().unwrap_or_else(|e| e.into_inner());
     let pending_state = if let Some(request) = request {
         auth.check_request(request)?;
         auth.pending_state.clone()
@@ -205,7 +205,7 @@ pub fn effective_client_secret(state: &AppState) -> String {
 }
 
 fn current_token(state: &AppState) -> Result<RequestAuth, String> {
-    let auth = state.shimu.lock().unwrap();
+    let auth = state.shimu.lock().unwrap_or_else(|e| e.into_inner());
     let token = auth
         .access_token
         .as_deref()
@@ -247,7 +247,7 @@ async fn read_json(state: &AppState, resp: reqwest::Response, request: Option<&R
         return Err(ERR_EXPIRED.to_string());
     }
     if let Some(request) = request {
-        state.shimu.lock().unwrap().check_request(request)?;
+        state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_request(request)?;
     }
     let v: Value = serde_json::from_str(&text).map_err(|_| {
         format!(
@@ -273,7 +273,7 @@ async fn get_authed(state: &AppState, path: &str, query: Vec<(String, String)>) 
 }
 
 async fn get_with_token(state: &AppState, path: &str, query: Vec<(String, String)>, token: &str, request: Option<&RequestAuth>) -> Result<Value, String> {
-    if let Some(request) = request { state.shimu.lock().unwrap().check_request(request)?; }
+    if let Some(request) = request { state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_request(request)?; }
     let url = api_url(path, &query)?;
     let resp = state
         .client
@@ -303,7 +303,7 @@ async fn post_authed(state: &AppState, path: &str) -> Result<Value, String> {
 }
 
 async fn post_for_request(state: &AppState, path: &str, request: &RequestAuth) -> Result<Value, String> {
-    state.shimu.lock().unwrap().check_request(request)?;
+    state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_request(request)?;
     let url = api_url(path, &[])?;
     let resp = state
         .client
@@ -379,7 +379,7 @@ pub fn shimu_oauth_start(app_state: tauri::State<'_, AppState>) -> Result<Value,
     }
     let state = uuid::Uuid::new_v4().simple().to_string();
     {
-        let mut auth = app_state.shimu.lock().unwrap();
+        let mut auth = app_state.shimu.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = auth.clone();
         next.pending_state = Some((state.clone(), crate::util::now_secs() + STATE_TTL));
         next.generation = uuid::Uuid::new_v4();
@@ -392,7 +392,7 @@ pub fn shimu_oauth_start(app_state: tauri::State<'_, AppState>) -> Result<Value,
         utf8_percent_encode(REDIRECT_URI, NON_ALPHANUMERIC),
         utf8_percent_encode(SCOPE, NON_ALPHANUMERIC),
     );
-    app_state.shimu.lock().unwrap().check_callback(&state)?;
+    app_state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_callback(&state)?;
     Ok(json!({ "url": url, "state": state, "redirectUri": REDIRECT_URI }))
 }
 
@@ -408,7 +408,7 @@ pub async fn shimu_oauth_complete(
         return Err("授权码为空".into());
     }
     // state 必须与发起时一致（防 CSRF / 回调来源校验）
-    app_state.shimu.lock().unwrap().check_callback(&state)?;
+    app_state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_callback(&state)?;
     let client_id = effective_client_id(&app_state);
     let client_secret = effective_client_secret(&app_state);
     if client_id.is_empty() || client_secret.is_empty() {
@@ -443,14 +443,14 @@ pub async fn shimu_oauth_complete(
         .to_string();
     let expires_in = v.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(DEFAULT_EXPIRES_IN);
     let expires_at = crate::util::now_secs().saturating_add(expires_in);
-    app_state.shimu.lock().unwrap().check_callback(&state)?;
+    app_state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_callback(&state)?;
     // 使用刚兑换的令牌查询资料，保留服务端返回的精简资料作为网络失败时的回退。
     let user = match fetch_user_info(&app_state, &token, None).await {
         Ok(user) => Some(user),
         Err(err) if err == ERR_EXPIRED => return Err(err),
         Err(_) => v.get("user").cloned().filter(|u| !u.is_null()),
     };
-    let mut auth = app_state.shimu.lock().unwrap();
+    let mut auth = app_state.shimu.lock().unwrap_or_else(|e| e.into_inner());
     auth.check_callback(&state)?;
     let next = ShimuAuth {
         generation: uuid::Uuid::new_v4(),
@@ -467,7 +467,7 @@ pub async fn shimu_oauth_complete(
 /// 当前登录状态（`user` 为 null 表示未登录/已过期）
 #[tauri::command]
 pub fn shimu_status(app_state: tauri::State<'_, AppState>) -> Value {
-    let auth = app_state.shimu.lock().unwrap();
+    let auth = app_state.shimu.lock().unwrap_or_else(|e| e.into_inner());
     let has_token = auth.access_token.as_deref().map(|t| !t.is_empty()).unwrap_or(false);
     let expired = has_token && auth.expires_at > 0 && crate::util::now_secs() >= auth.expires_at;
     json!({
@@ -489,7 +489,7 @@ pub async fn shimu_user_info(app_state: tauri::State<'_, AppState>) -> Result<Va
     let request = current_token(&app_state)?;
     let user = fetch_user_info(&app_state, &request.token, Some(&request)).await?;
     {
-        let mut auth = app_state.shimu.lock().unwrap();
+        let mut auth = app_state.shimu.lock().unwrap_or_else(|e| e.into_inner());
         auth.check_request(&request)?;
         let mut next = auth.clone();
         next.user = Some(user.clone());
@@ -939,7 +939,7 @@ pub async fn shimu_download_file(
         }
     }
 
-    app_state.shimu.lock().unwrap().check_request(&request)?;
+    app_state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_request(&request)?;
     let mut req = app_state.client.get(url.clone());
     if trusted_host {
         req = req.bearer_auth(&request.token);
@@ -976,7 +976,7 @@ pub async fn shimu_download_file(
         }
         bytes.extend_from_slice(&chunk);
     }
-    app_state.shimu.lock().unwrap().check_request(&request)?;
+    app_state.shimu.lock().unwrap_or_else(|e| e.into_inner()).check_request(&request)?;
 
     let name = file_name
         .or(header_name)

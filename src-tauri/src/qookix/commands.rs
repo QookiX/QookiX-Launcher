@@ -24,7 +24,10 @@ fn finish_auth(state: &AppState, attempt: Uuid, tokens: &Value, user: Option<&Va
         api::apply_tokens(&mut next, tokens)?;
         *session = next;
         Ok(())
-    })
+    })?;
+    // 登录 / 2FA 登录 / 自动登录注册成功后强制拉一次服务端 CurseForge API Key 并更新本地缓存。
+    crate::curseforge::spawn_server_key_sync(true);
+    Ok(())
 }
 
 #[tauri::command]

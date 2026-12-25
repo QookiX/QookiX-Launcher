@@ -219,7 +219,12 @@ mod vault {
                             .fill(&mut bytes)
                             .map_err(|_| "无法生成系统凭据密钥")?;
                         entry.set_secret(&bytes).map_err(vault_error)?;
-                        bytes
+                        // 另一个进程可能同时生成了密钥：以凭据库中最终落库的值为准。
+                        match entry.get_secret() {
+                            Ok(stored) if stored.as_slice() == bytes.as_slice() => bytes,
+                            Ok(stored) => stored.try_into().map_err(|_| "系统凭据库中的密钥格式无效")?,
+                            Err(err) => return Err(vault_error(err)),
+                        }
                     }
                     Err(err) => return Err(vault_error(err)),
                 };

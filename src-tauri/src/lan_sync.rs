@@ -26,6 +26,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
 
 /// 运行中的同步服务句柄。存入 AppState，关闭时发 shutdown 信号。
+/// 局域网同步日志路径由启动时的数据目录决定，不再写全局临时目录。
+static LAN_LOG_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 pub struct LanSyncServer {
     pub port: u16,
     pub token: String,
@@ -34,11 +37,13 @@ pub struct LanSyncServer {
     /// 本机所有候选局域网 IPv4，前端可让用户在多个网卡间切换
     pub all_ips: Vec<String>,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    cancel: tokio_util::sync::CancellationToken,
 }
 
 impl LanSyncServer {
-    /// 优雅关闭：发送 shutdown 信号。幂等。
+    /// 优雅关闭：发送 shutdown 信号并取消进行中的解压任务。幂等。
     pub fn shutdown(&mut self) {
+        self.cancel.cancel();
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
@@ -58,6 +63,8 @@ struct SyncState {
     token: String,
     device_name: String,
     import_slots: Arc<tokio::sync::Semaphore>,
+    /// 服务关闭时取消正在执行的导入/解压任务。
+    cancel: tokio_util::sync::CancellationToken,
     /// 用来把传输进度推给前端面板（2026-10-30）。
     /// 之前桌面端界面上完全看不出「手机正在拉哪个实例、传到哪了」，
     /// 用户只能盯着手机那边等。
@@ -107,6 +114,7 @@ pub async fn start_server(
     servers_dir: PathBuf,
     device_name: String,
 ) -> Result<LanSyncServer, String> {
+    cleanup_stale_temp_packages();
     // 1. 枚举局域网 IP（全部候选，前端可让用户切换）
     let all_ips = list_lan_ips();
     let local_ip = all_ips
@@ -128,12 +136,17 @@ pub async fn start_server(
         .map_err(|e| format!("无法获取端口: {e}"))?
         .port();
 
+    if let Some(root) = instances_dir.parent() {
+        let _ = LAN_LOG_PATH.set(root.join("logs").join("qookix-lan-sync.log"));
+    }
     // 4. 构建路由
+    let cancellation = tokio_util::sync::CancellationToken::new();
     let state = Arc::new(SyncState {
         instances_dir,
         servers_dir,
         token: token.clone(),
         device_name,
+        cancel: cancellation.clone(),
         import_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         app,
     });
@@ -165,6 +178,7 @@ pub async fn start_server(
         local_ip,
         all_ips,
         shutdown_tx: Some(shutdown_tx),
+        cancel: cancellation,
     })
 }
 
@@ -571,7 +585,10 @@ async fn download_instance(
                     }
                     Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), f))
                 }
-                Err(e) => Some((Err(e), f)),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&cleanup);
+                    Some((Err(e), f))
+                },
             }
         }
     });
@@ -710,9 +727,7 @@ async fn receive_instance(
     let root = state.instances_dir.clone();
     let query = query.clone();
     let id = new_id.clone();
-    let cancellation = tokio_util::sync::CancellationToken::new();
-    let cancel = cancellation.clone();
-    let _cancel_on_drop = cancellation.drop_guard();
+    let cancel = state.cancel.clone();
     tokio::task::spawn_blocking(move || {
         let _guards = (slot, lease);
         let directory = stage.path().join("instance");
@@ -1013,8 +1028,8 @@ fn measure_dir_bytes(base: &StdPath) -> u64 {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if std::fs::symlink_metadata(&path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false)
+            .map(|m| crate::fsutil::is_link_or_reparse_point(&m))
+            .unwrap_or(true)
         {
             continue;
         }
@@ -1159,8 +1174,8 @@ fn add_dir_to_zip<W: Write + std::io::Seek>(
         // 打出来 5 GB，直接撞上 2 GB 上限，手机端只看到 HTTP 500。
         // 这些文件本来就该由导入端按版本自己准备，不该跟着实例传。
         if std::fs::symlink_metadata(&path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false)
+            .map(|m| crate::fsutil::is_link_or_reparse_point(&m))
+            .unwrap_or(true)
         {
             // ⚠️ 只记前 20 条（2026-10-30）：这个实例有 8000+ 符号链接，
             // 逐条写日志直接把 log 撑到 2.8 MB，真正要看的信息全被淹没。
@@ -1239,13 +1254,43 @@ fn add_dir_to_zip<W: Write + std::io::Seek>(
     Ok(())
 }
 
-/// 局域网同步的轻量日志：写到 `%TEMP%/qookix-lan-sync.log`。
+/// 启动时回收上次异常退出遗留的临时 zip（超过 1 小时）。
+fn cleanup_stale_temp_packages() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("qookix-lan-") || !name.ends_with(".zip") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if let Ok(modified) = meta.modified() {
+            if let Ok(age) = modified.elapsed() {
+                if age > std::time::Duration::from_secs(3600) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// 局域网同步的轻量日志：写到数据目录 `logs/`，限制单文件体积。
 ///
 /// 桌面端是 GUI 程序，没有控制台，`println!` 全丢 —— 手机端只看到 HTTP 500、
 /// 用户也没法反馈原因。这里落一个文件，排查时直接看。
 fn log_lan(msg: &str) {
     use std::io::Write as _;
-    let path = std::env::temp_dir().join("qookix-lan-sync.log");
+    let path = LAN_LOG_PATH
+        .get()
+        .cloned()
+        .unwrap_or_else(|| std::env::temp_dir().join("qookix-lan-sync.log"));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 1024 * 1024 {
+            let _ = std::fs::rename(&path, path.with_extension("log.1"));
+        }
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

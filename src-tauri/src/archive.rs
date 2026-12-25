@@ -284,11 +284,19 @@ pub fn read_zip_entry(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> 
     let file =
         std::fs::File::open(path).map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析 zip 失败: {e}"))?;
-    let mut entry = archive
+    let entry = archive
         .by_name(entry_name)
         .map_err(|e| format!("zip 内缺少 {entry_name}: {e}"))?;
-    let mut buf = Vec::new();
-    std::io::Read::read_to_end(&mut entry, &mut buf).map_err(|e| e.to_string())?;
+    const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
+    if entry.size() > MAX_ENTRY_BYTES {
+        return Err(format!("zip 条目 {entry_name} 过大，拒绝读取"));
+    }
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    std::io::Read::read_to_end(&mut entry.take(MAX_ENTRY_BYTES), &mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > MAX_ENTRY_BYTES {
+        return Err(format!("zip 条目 {entry_name} 超过大小上限"));
+    }
     Ok(buf)
 }
 

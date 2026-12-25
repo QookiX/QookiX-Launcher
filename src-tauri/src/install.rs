@@ -385,25 +385,41 @@ async fn install_game_inner(
     if !native_jars.is_empty() {
         emit_progress(&app, task_id, "natives", "解压运行库 (natives)…", 0, native_jars.len(), instance, &source);
         let natives_dir = state.instances_dir().join(&instance.id).join("natives");
-        std::fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
-        // clean old natives (keep dir)
-        for entry in std::fs::read_dir(&natives_dir).map_err(|e| e.to_string())? {
-            let p = entry.map_err(|e| e.to_string())?.path();
-            if p.is_file() {
-                crate::fsutil::fs_best_effort("remove_file", &p, std::fs::remove_file(&p));
+        let jars = native_jars.clone();
+        let target = natives_dir.clone();
+        // 解压与目录替换都放到阻塞线程池；全部成功后才整体切换，避免中途失败留下空目录。
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let parent = target.parent().ok_or("natives 目录缺少父目录")?;
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let staging = parent.join(format!(".natives-stage-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+            for (jar, exclude) in &jars {
+                if !jar.exists() {
+                    continue;
+                }
+                let mut skip: Vec<&str> = vec!["META-INF/"];
+                skip.extend(exclude.iter().map(|s| s.as_str()));
+                extract_zip(jar, &staging, &skip)
+                    .map_err(|e| format!("解压 natives 失败: {e}"))?;
             }
-        }
-        for (i, (jar, exclude)) in native_jars.iter().enumerate() {
-            if !jar.exists() {
-                continue;
+            flatten_natives(&staging);
+            let backup = parent.join(format!(".natives-old-{}", uuid::Uuid::new_v4().simple()));
+            if target.exists() {
+                std::fs::rename(&target, &backup).map_err(|e| format!("暂存旧 natives 失败: {e}"))?;
             }
-            let mut skip: Vec<&str> = vec!["META-INF/"];
-            skip.extend(exclude.iter().map(|s| s.as_str()));
-            extract_zip(jar, &natives_dir, &skip)
-                .map_err(|e| format!("解压 natives 失败: {e}"))?;
-            emit_progress(&app, task_id, "natives", "解压运行库 (natives)…", i + 1, native_jars.len(), instance, &source);
-        }
-        flatten_natives(&natives_dir);
+            if let Err(e) = std::fs::rename(&staging, &target) {
+                if backup.exists() {
+                    let _ = std::fs::rename(&backup, &target);
+                }
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(format!("提交 natives 失败: {e}"));
+            }
+            let _ = std::fs::remove_dir_all(&backup);
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("natives 解压任务失败: {e}"))??;
+        emit_progress(&app, task_id, "natives", "解压运行库 (natives)…", native_jars.len(), native_jars.len(), instance, &source);
     }
 
     // ---- assets ----

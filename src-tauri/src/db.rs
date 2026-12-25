@@ -201,7 +201,23 @@ fn import_legacy_json<T: DeserializeOwned>(
     import: impl FnOnce(&Connection, T) -> Result<(), String>,
 ) -> Result<(), String> {
     let path = root.join(format!("{table}.json"));
-    let result = (|| {
+    // 提交与清理分成两个阶段，阶段标记保证中断后能重试清理，不会把明文源文件永久留在磁盘。
+    let marker = root.join(format!("{table}.json.migration-pending"));
+    let result: Result<(), String> = (|| {
+        if marker.try_exists().map_err(|e| e.to_string())? {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            if count(&tx, table)? > 0 {
+                drop(tx);
+                std::fs::remove_file(&path).or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+                }).map_err(|e| e.to_string())?;
+                std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            drop(tx);
+            std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+        }
         if !path.try_exists().map_err(|e| e.to_string())? {
             return Ok(());
         }
@@ -213,10 +229,12 @@ fn import_legacy_json<T: DeserializeOwned>(
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let data = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         import(&tx, data)?;
+        crate::fsutil::atomic_write(&marker, b"pending").map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         if table == "accounts" {
-            // 含明文登录态的原文件在密文提交后才删除。
-            std::fs::remove_file(&path).map_err(|e| e.to_string())
+            std::fs::remove_file(&path).or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+            }).map_err(|e| e.to_string())?;
         } else {
             if table == "settings" {
                 crate::settings::scrub_legacy_settings_copy(conn, &path)?;
@@ -225,8 +243,10 @@ fn import_legacy_json<T: DeserializeOwned>(
             if backup.try_exists().map_err(|e| e.to_string())? {
                 backup = path.with_extension(format!("json.migrated-{}.bak", uuid::Uuid::new_v4().simple()));
             }
-            std::fs::rename(&path, backup).map_err(|e| e.to_string())
+            std::fs::rename(&path, backup).map_err(|e| e.to_string())?;
         }
+        std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+        Ok(())
     })();
     result.map_err(|error| format!("{table}.json: {error}"))
 }

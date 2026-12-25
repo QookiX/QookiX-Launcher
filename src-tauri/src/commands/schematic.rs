@@ -938,11 +938,28 @@ fn resolve_source(
 ) -> Result<(PathBuf, Option<String>), String> {
     match source {
         SchematicSource::External { path } => {
+            use std::path::Component;
             let p = PathBuf::from(path);
-            if !p.is_file() {
+            if !p.is_absolute()
+                || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+            {
+                return Err("投影文件必须使用绝对路径".into());
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "nbt" | "schem" | "litematic") {
+                return Err("不支持的投影文件类型".into());
+            }
+            let canonical = p
+                .canonicalize()
+                .map_err(|_| "投影文件不存在".to_string())?;
+            if !canonical.is_file() {
                 return Err("投影文件不存在".into());
             }
-            Ok((p, None))
+            Ok((canonical, None))
         }
         SchematicSource::Instance {
             instance_id,

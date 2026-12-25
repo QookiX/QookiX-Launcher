@@ -66,11 +66,6 @@ pub async fn qookix_share_room(
     .to_string();
     let title: String = title.unwrap_or_default().trim().chars().take(60).collect();
 
-    // 换房或重复点按时，先把旧条目关掉
-    if let Some(old) = take_share(&state, generation)? {
-        let _ = api::post_for_session(&state, generation, "/api/v1/rooms/close", json!({ "room_id": old })).await;
-    }
-
     let mut body = json!({ "code": code.clone(), "visibility": visibility.clone() });
     if !title.is_empty() {
         body["title"] = json!(title.clone());
@@ -117,6 +112,11 @@ pub async fn qookix_share_room(
         .and_then(|i| i.as_str())
         .ok_or_else(|| ApiError::internal("上报房间后服务端未返回 room.id"))?
         .to_string();
+
+    // 新房确认成功后再关闭旧房：注册失败时旧分享仍可用。
+    if let Some(old) = take_share(&state, generation)? {
+        let _ = api::post_for_session(&state, generation, "/api/v1/rooms/close", json!({ "room_id": old })).await;
+    }
 
     let cancel = Arc::new(AtomicBool::new(false));
     {

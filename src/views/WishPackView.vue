@@ -9,8 +9,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { suppressCrashDialog } from "../composables/crashDialog";
+import { useTimerScope } from "../composables/useTimerScope";
 
 const { t } = useI18n();
+const timers = useTimerScope();
 
 interface WishMod {
   platform: string;
@@ -1018,7 +1020,7 @@ async function clearChat() {
 async function clearAllHistory() {
   if (!clearHistoryArmed.value) {
     clearHistoryArmed.value = true;
-    setTimeout(() => { clearHistoryArmed.value = false; }, 4000);
+    timers.delay(() => { clearHistoryArmed.value = false; }, 4000);
     return;
   }
   try {
@@ -1139,7 +1141,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
         if (pollTimer) clearInterval(pollTimer);
         unlisteners = unlisteners.filter((fn) => fn !== unExit && fn !== unCrash);
       };
-      timer = setTimeout(async () => {
+      timer = timers.delay(async () => {
         // 90 秒兜底：轮询没抓到任何特征，再翻一次日志确认，然后按成功处理
         try {
           const raw = await invoke<string>("read_launch_log", { instanceId: id });
@@ -1161,7 +1163,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
 
       // 轮询日志：发现致命错误就主动结束进程并立刻进入修复，不必等用户手动关窗口；
       // 发现进主菜单的标志就马上收工，不用干等 90 秒。
-      pollTimer = setInterval(async () => {
+      pollTimer = timers.repeat(async () => {
         if (settled) return;
         try {
           const raw = await invoke<string>("read_launch_log", { instanceId: id });
@@ -1173,7 +1175,7 @@ function launchAndWatch(id: string): Promise<{ label: string; detail?: string } 
             // 初始化，两秒后连 `Sound engine started` 都打出来了。fatal 通常
             // 写在它之前（扫描时已优先返回），但日志刷盘有毫秒级延迟，
             // 这里再等一轮确认没有 fatal 追上来才收工。
-            setTimeout(async () => {
+            timers.delay(async () => {
               if (settled) return;
               try {
                 const again = await invoke<string>("read_launch_log", { instanceId: id });

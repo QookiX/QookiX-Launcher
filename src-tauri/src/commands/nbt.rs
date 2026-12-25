@@ -31,7 +31,7 @@ fn ensure_not_running(state: &AppState, instance_id: &str) -> Result<(), String>
 /// 扫描实例 saves 目录，返回世界列表摘要。
 /// 每扫描完一个世界往 `nbt-progress` 发一次进度（前端据此显示进度条）。
 #[tauri::command]
-pub async fn nbt_list_worlds(
+pub fn nbt_list_worlds(
     app: AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
@@ -47,7 +47,7 @@ pub async fn nbt_list_worlds(
 
 /// 打开世界：返回表单字段 + 是否在游玩中 + 是否可写。
 #[tauri::command]
-pub async fn nbt_open_world(
+pub fn nbt_open_world(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -83,7 +83,7 @@ pub async fn nbt_validate_world_patch(
 
 /// 保存世界表单修改（自动备份；游戏运行中或只读时拒绝）。
 #[tauri::command]
-pub async fn nbt_save_world(
+pub fn nbt_save_world(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -99,7 +99,7 @@ pub async fn nbt_save_world(
 
 /// 返回完整 NBT 树（树形模式用），带类型标记便于前端选控件。
 #[tauri::command]
-pub async fn nbt_tree_view(
+pub fn nbt_tree_view(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -157,7 +157,7 @@ fn scalar_to_json(v: &fastnbt::Value) -> Json {
 
 /// 世界当前是否可写（只读 / 缺 level.dat 时给出原因）
 #[tauri::command]
-pub async fn nbt_can_edit(
+pub fn nbt_can_edit(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -175,7 +175,7 @@ pub async fn nbt_can_edit(
 
 /// 列出当前世界的单文件备份（level.dat + playerdata）
 #[tauri::command]
-pub async fn nbt_list_backups(
+pub fn nbt_list_backups(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -186,7 +186,7 @@ pub async fn nbt_list_backups(
 
 /// 用备份覆盖回原文件（恢复前自动为当前内容再留一份安全快照）
 #[tauri::command]
-pub async fn nbt_restore_backup(
+pub fn nbt_restore_backup(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -204,7 +204,7 @@ pub async fn nbt_restore_backup(
 
 /// 删除一个备份文件
 #[tauri::command]
-pub async fn nbt_delete_backup(
+pub fn nbt_delete_backup(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -246,7 +246,7 @@ fn prepare_chunk_write(
 
 /// 区块地图：存档里已生成区块的范围（用来定初始视野）
 #[tauri::command]
-pub async fn nbt_map_bounds(
+pub fn nbt_map_bounds(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -320,7 +320,7 @@ pub async fn nbt_render_map(
 
 /// 列出某维度已生成的区块
 #[tauri::command]
-pub async fn nbt_list_chunks(
+pub fn nbt_list_chunks(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -332,7 +332,7 @@ pub async fn nbt_list_chunks(
 
 /// 读一个区块的 NBT 树（区块 NBT 没有 Data 包装层，根就是区块数据）
 #[tauri::command]
-pub async fn nbt_read_chunk(
+pub fn nbt_read_chunk(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -349,7 +349,7 @@ pub async fn nbt_read_chunk(
 // 参数与前端、NBT 语义一一对应，硬拆成结构体反而更难对照
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub async fn nbt_set_chunk_node(
+pub fn nbt_set_chunk_node(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -372,7 +372,7 @@ pub async fn nbt_set_chunk_node(
 
 /// 删区块里的某个节点
 #[tauri::command]
-pub async fn nbt_delete_chunk_node(
+pub fn nbt_delete_chunk_node(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -394,7 +394,7 @@ pub async fn nbt_delete_chunk_node(
 
 /// 列出世界下所有玩家（名字用 usercache.json 本地解析）
 #[tauri::command]
-pub async fn nbt_list_players(
+pub fn nbt_list_players(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -405,7 +405,7 @@ pub async fn nbt_list_players(
 
 /// 读取玩家可编辑字段
 #[tauri::command]
-pub async fn nbt_read_player(
+pub fn nbt_read_player(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -417,7 +417,7 @@ pub async fn nbt_read_player(
 
 /// 保存玩家修改（自动备份；游戏运行中拒绝）
 #[tauri::command]
-pub async fn nbt_save_player(
+pub fn nbt_save_player(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -435,7 +435,7 @@ pub async fn nbt_save_player(
 
 /// 读取玩家背包与末影箱
 #[tauri::command]
-pub async fn nbt_read_inventory(
+pub fn nbt_read_inventory(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -447,7 +447,7 @@ pub async fn nbt_read_inventory(
 
 /// 写回一个物品槽位
 #[tauri::command]
-pub async fn nbt_save_item(
+pub fn nbt_save_item(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -468,7 +468,7 @@ pub async fn nbt_save_item(
 
 /// 树形模式：修改某个节点（`node_type` 用于新节点，已有节点按原类型写回）
 #[tauri::command]
-pub async fn nbt_set_node(
+pub fn nbt_set_node(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,
@@ -487,7 +487,7 @@ pub async fn nbt_set_node(
 
 /// 树形模式：删除某个节点
 #[tauri::command]
-pub async fn nbt_delete_node(
+pub fn nbt_delete_node(
     state: State<'_, AppState>,
     instance_id: String,
     world: String,

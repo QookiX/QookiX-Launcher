@@ -55,11 +55,23 @@ fn whitelist(value: &Value) -> Map<String, Value> {
     let mut portable = Map::new();
     for &key in SYNC_KEYS {
         let Some(value) = settings.get(key) else { continue };
+        let text = |limit: usize| value.as_str().is_some_and(|s| !s.is_empty() && s.len() <= limit);
+        let number = |max: u64| value.as_u64().is_some_and(|n| n <= max);
+        let fraction = || value.as_f64().is_some_and(|n| n.is_finite() && (0.0..=100.0).contains(&n));
         let allowed = match key {
             "mirror" => preset_id(value, &crate::mirror::presets()),
             "content_mirror" => preset_id(value, &crate::mirror::content_presets()),
             "translate_provider" => matches!(value.as_str(), Some("default" | "baidu_web")),
-            _ => true,
+            "max_memory_mb" | "min_memory_mb" => number(1024 * 1024),
+            "download_threads" | "download_chunk_threads" => number(64),
+            "background_blur" | "background_dim" | "glass_blur" => fraction(),
+            "hidden_nav_items" => value.as_array().is_some_and(|a| {
+                a.len() <= 64 && a.iter().all(|item| item.as_str().is_some_and(|s| s.len() <= 64))
+            }),
+            "auto_launch" | "keep_open" | "auto_update" | "body_translate_auto" | "show_news" => value.is_boolean(),
+            "memory_mode" | "theme" | "theme_color" | "background_mode" | "background_scene"
+            | "background_quality" | "language" | "close_behavior" | "update_source" => text(128),
+            _ => false,
         };
         if allowed {
             portable.insert(key.to_owned(), value.clone());

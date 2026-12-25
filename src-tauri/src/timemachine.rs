@@ -964,6 +964,28 @@ async fn fire(
     }
 }
 
+thread_local! {
+    static RULE_REGEX_CACHE: std::cell::RefCell<HashMap<String, Option<regex::Regex>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// 规则正则只编译一次；非法规则记录一次明确错误，不再每行静默跳过。
+fn rule_regex(pattern: &str) -> Option<regex::Regex> {
+    RULE_REGEX_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(pattern.to_string())
+            .or_insert_with(|| match regex::Regex::new(pattern) {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    crate::util::log_line(&format!("[timemachine] 自定义触发规则正则无效（{pattern}）: {e}"));
+                    None
+                }
+            })
+            .clone()
+    })
+}
+
 fn match_line(cfg: &Config, line: &str, last_fire: &mut HashMap<String, u64>) -> Option<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -980,7 +1002,7 @@ fn match_line(cfg: &Config, line: &str, last_fire: &mut HashMap<String, u64>) ->
         }))
         .collect();
     for (id, pattern, cooldown) in rules {
-        if let Ok(re) = regex::Regex::new(&pattern) {
+        if let Some(re) = rule_regex(&pattern) {
             if re.is_match(line) {
                 let last = last_fire.get(&id).copied().unwrap_or(0);
                 if now.saturating_sub(last) < cooldown {

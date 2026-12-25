@@ -711,15 +711,25 @@ pub async fn identify_content(
                     if let Some(d) = &desc { rec.description = Some(d.clone()); }
                     if let Some(ic) = &icon { rec.icon = Some(ic.clone()); }
                     if !authors.is_empty() { rec.authors = Some(authors); }
-                    let _ = crate::util::log_best_effort("add_content_batch", crate::instances::add_content_batch(&state, &instance_id, &kind, vec![rec.clone()]));
+                    match crate::instances::add_content_batch(&state, &instance_id, &kind, vec![rec.clone()]) {
+                        Ok(()) => {
+                            let _ = app.emit("content::identified", json!({
+                                "instanceId": instance_id, "kind": kind, "filename": filename,
+                                "source": "modrinth", "projectId": pid, "versionId": vid,
+                                "slug": slug, "name": name, "description": desc, "icon": icon,
+                                "authors": rec.authors.clone(),
+                            }));
+                            resolved_files.insert(filename.as_str());
+                        }
+                        Err(e) => {
+                            crate::util::log_line(&format!("[identify] 写库失败 {filename}: {e}"));
+                            let _ = app.emit("content::identify-failed", json!({
+                                "instanceId": instance_id, "kind": kind, "filename": filename,
+                                "error": e,
+                            }));
+                        }
+                    }
                 }
-                let _ = app.emit("content::identified", json!({
-                    "instanceId": instance_id, "kind": kind, "filename": filename,
-                    "source": "modrinth", "projectId": pid, "versionId": vid,
-                    "slug": slug, "name": name, "description": desc, "icon": icon,
-                    "authors": rec.as_ref().and_then(|r| r.authors.clone()),
-                }));
-                resolved_files.insert(filename.as_str());
             }
         }
     }
@@ -750,14 +760,24 @@ pub async fn identify_content(
                     if let Some(d) = &desc { rec.description = Some(d.clone()); }
                     if let Some(ic) = &icon { rec.icon = Some(ic.clone()); }
                     if let Some(a) = &author { rec.authors = Some(a.clone()); }
-                    let _ = crate::util::log_best_effort("add_content_batch", crate::instances::add_content_batch(&state, &instance_id, &kind, vec![rec.clone()]));
+                    match crate::instances::add_content_batch(&state, &instance_id, &kind, vec![rec.clone()]) {
+                        Ok(()) => {
+                            let _ = app.emit("content::identified", json!({
+                                "instanceId": instance_id, "kind": kind, "filename": filename,
+                                "source": "modrinth", "projectId": pid, "versionId": null,
+                                "slug": slug, "name": name, "description": desc, "icon": icon,
+                                "authors": author.clone(),
+                            }));
+                        }
+                        Err(e) => {
+                            crate::util::log_line(&format!("[identify] 写库失败 {filename}: {e}"));
+                            let _ = app.emit("content::identify-failed", json!({
+                                "instanceId": instance_id, "kind": kind, "filename": filename,
+                                "error": e,
+                            }));
+                        }
+                    }
                 }
-                let _ = app.emit("content::identified", json!({
-                    "instanceId": instance_id, "kind": kind, "filename": filename,
-                    "source": "modrinth", "projectId": pid, "versionId": null,
-                    "slug": slug, "name": name, "description": desc, "icon": icon,
-                    "authors": author,
-                }));
             }
         }
     }
@@ -970,9 +990,24 @@ pub async fn extract_game_icons(
 /// Write text content to a file (used for log export via the save dialog).
 #[tauri::command]
 pub fn save_text_file(path: String, content: String) -> Result<(), String> {
+    use std::path::Component;
     let p = std::path::Path::new(&path);
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    if !p.is_absolute()
+        || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err("只允许写入用户通过保存对话框选定的绝对路径".into());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "txt" | "log" | "json" | "md" | "csv") {
+        return Err("只允许保存文本类文件".into());
+    }
+    let parent = p.parent().ok_or("文件路径缺少父目录")?;
+    if !parent.is_dir() {
+        return Err("目标目录不存在".into());
     }
     std::fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }

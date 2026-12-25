@@ -243,39 +243,61 @@ pub fn rollback_snapshot(
         }
     }
 
+    // 先把所有快照文件复制进暂存目录并校验完整性，避免在实例元数据里先提交
+    // 一个磁盘上尚未恢复完成的状态。
+    let staging = target_dir.join(format!(".qookix-rollback-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&staging).map_err(|e| format!("创建回滚暂存目录失败: {e}"))?;
+    let mut staged: Vec<(&_, std::path::PathBuf)> = Vec::new();
+    for entry in &manifest.entries {
+        let src = files_dir.join(&entry.backed_up_file);
+        let dst = staging.join(&entry.disk_filename);
+        fs::copy(&src, &dst)
+            .map_err(|e| format!("暂存回滚文件 {} 失败: {e}", entry.disk_filename))?;
+        staged.push((entry, dst));
+    }
+
+    fn remove_if_exists(path: &std::path::Path) -> Result<(), String> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("清理 {} 失败: {e}", path.display())),
+        }
+    }
+
     let mut restored_count = 0usize;
-    crate::instances::edit_instance(state, instance_id, |inst| {
+    let result = crate::instances::edit_instance(state, instance_id, |inst| {
         let list = crate::instances::content_records_mut(inst, kind);
-        for entry in &manifest.entries {
-            // 找到当前可能已被更新替换掉的记录（优先按 source + project_id 匹配，否则按 filename）
-            let current_idx = list.iter().position(|r| {
+        // 先在副本上构造最终记录；只有文件全部恢复成功才替换真实列表。
+        let mut next = list.clone();
+        for (entry, staged_file) in &staged {
+            let current_idx = next.iter().position(|r| {
                 if let (Some(pid), Some(cur_pid)) = (&entry.record.project_id, &r.project_id) {
                     r.source == entry.record.source && cur_pid == pid
                 } else {
                     r.filename == entry.record.filename
                 }
             });
-
             if let Some(idx) = current_idx {
-                let cur = &list[idx];
-                let _ = fs::remove_file(target_dir.join(&cur.filename));
-                let _ = fs::remove_file(target_dir.join(format!("{}.disabled", cur.filename)));
-                list[idx] = entry.record.clone();
+                let cur = next[idx].clone();
+                remove_if_exists(&target_dir.join(&cur.filename))?;
+                remove_if_exists(&target_dir.join(format!("{}.disabled", cur.filename)))?;
+                next[idx] = entry.record.clone();
             } else {
-                list.push(entry.record.clone());
+                next.push(entry.record.clone());
             }
-
-            // 清理目标位置可能残留的同名文件再恢复
-            let _ = fs::remove_file(target_dir.join(&entry.record.filename));
-            let _ = fs::remove_file(target_dir.join(format!("{}.disabled", entry.record.filename)));
-            let src_file = files_dir.join(&entry.backed_up_file);
-            let dst_file = target_dir.join(&entry.disk_filename);
-            fs::copy(&src_file, &dst_file)
+            remove_if_exists(&target_dir.join(&entry.record.filename))?;
+            remove_if_exists(&target_dir.join(format!("{}.disabled", entry.record.filename)))?;
+            fs::rename(staged_file, target_dir.join(&entry.disk_filename))
                 .map_err(|e| format!("恢复文件 {} 失败: {e}", entry.disk_filename))?;
             restored_count += 1;
         }
+        *list = next;
         Ok(true)
-    })?;
+    });
+
+    // 暂存目录无论成功失败都不应残留。
+    let _ = fs::remove_dir_all(&staging);
+    result?;
 
     let _ = fs::remove_dir_all(&snap_dir);
     Ok(RollbackResult {

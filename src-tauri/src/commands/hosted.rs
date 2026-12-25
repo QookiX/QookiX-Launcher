@@ -145,10 +145,8 @@ pub async fn list_hosted_server_files(
         for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let e = entry.map_err(|e| e.to_string())?;
             let meta = e.metadata().map_err(|e| e.to_string())?;
-            let path = e.path();
             files.push(json!({
                 "name": e.file_name().to_string_lossy().to_string(),
-                "path": path.to_string_lossy().to_string(),
                 "size": meta.len(),
                 "modified": meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
                 "isDir": meta.is_dir(),

@@ -8,6 +8,18 @@ pub const TOKEN_URL: &str =
 pub const DEVICE_CODE_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 
+/// 认证响应统一限长解析：避免上游返回超大 body 吃满内存，兼容 204 空响应。
+async fn json_response(resp: reqwest::Response) -> Result<(reqwest::StatusCode, serde_json::Value), String> {
+    let status = resp.status();
+    let bytes = crate::util::read_response_limited(resp, 1024 * 1024).await?;
+    let value = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).map_err(|e| format!("认证响应 JSON 解析失败: {e}"))?
+    };
+    Ok((status, value))
+}
+
 /// Error code signalling that the user has not yet completed device-code auth.
 /// The frontend matches this exact string rather than a fragile `includes`.
 pub const ERR_AUTH_PENDING: &str = "__auth_pending__";
@@ -91,8 +103,7 @@ pub async fn ms_start(state: &AppState) -> Result<serde_json::Value, String> {
         .send()
         .await
         .map_err(|e| format!("请求设备码失败: {e}"))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let (status, body) = json_response(resp).await?;
     if !status.is_success() {
         let err = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
         if err == "invalid_scope" {
@@ -155,8 +166,7 @@ pub async fn ms_poll(state: &AppState) -> Result<Account, String> {
         .send()
         .await
         .map_err(|e| format!("轮询失败: {e}"))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let (status, body) = json_response(resp).await?;
     if !status.is_success() {
         let err = body
             .get("error")
@@ -213,10 +223,9 @@ async fn xbox_login(
         .send()
         .await
         .map_err(|e| format!("XBL 认证失败: {e}"))?;
-    let xbl_status = xbl_resp.status();
-    let xbl: serde_json::Value = xbl_resp.json().await.map_err(|e| e.to_string())?;
+    let (xbl_status, xbl) = json_response(xbl_resp).await?;
     if !xbl_status.is_success() {
-        let body_str = serde_json::to_string(&xbl).unwrap_or_default();
+        let body_str = crate::diagnostics::redact(&serde_json::to_string(&xbl).unwrap_or_default()).0;
         return Err(format!(
             "XBL 认证失败 (HTTP {}): {}",
             xbl_status.as_u16(),
@@ -243,8 +252,7 @@ async fn xbox_login(
         .send()
         .await
         .map_err(|e| format!("XSTS 认证失败: {e}"))?;
-    let xsts_status = xsts_resp.status();
-    let xsts: serde_json::Value = xsts_resp.json().await.map_err(|e| e.to_string())?;
+    let (xsts_status, xsts) = json_response(xsts_resp).await?;
     if !xsts_status.is_success() || xsts.get("XErr").is_some() {
         if let Some(err) = xsts.get("XErr").and_then(|v| v.as_str()) {
             return Err(match err {
@@ -254,7 +262,7 @@ async fn xbox_login(
                 other => format!("XSTS 错误 {other}"),
             });
         }
-        let body_str = serde_json::to_string(&xsts).unwrap_or_default();
+        let body_str = crate::diagnostics::redact(&serde_json::to_string(&xsts).unwrap_or_default()).0;
         return Err(format!(
             "XSTS 认证失败 (HTTP {}): {}",
             xsts_status.as_u16(),
@@ -284,10 +292,9 @@ async fn xbox_login(
         .send()
         .await
         .map_err(|e| format!("Minecraft 登录失败: {e}"))?;
-    let mc_status = mc_resp.status();
-    let mc: serde_json::Value = mc_resp.json().await.map_err(|e| e.to_string())?;
+    let (mc_status, mc) = json_response(mc_resp).await?;
     if !mc_status.is_success() {
-        let body_str = serde_json::to_string(&mc).unwrap_or_default();
+        let body_str = crate::diagnostics::redact(&serde_json::to_string(&mc).unwrap_or_default()).0;
         return Err(format!(
             "Minecraft 登录失败 (HTTP {}): {}",
             mc_status.as_u16(),
@@ -300,7 +307,7 @@ async fn xbox_login(
         .ok_or_else(|| {
             format!(
                 "Minecraft 登录响应缺少 access_token (响应: {})",
-                serde_json::to_string(&mc).unwrap_or_default()
+                crate::diagnostics::redact(&serde_json::to_string(&mc).unwrap_or_default()).0
             )
         })?;
 
@@ -312,8 +319,7 @@ async fn xbox_login(
         .send()
         .await
         .map_err(|e| format!("获取档案失败: {e}"))?;
-    let prof_status = prof_resp.status();
-    let profile: serde_json::Value = prof_resp.json().await.map_err(|e| e.to_string())?;
+    let (prof_status, profile) = json_response(prof_resp).await?;
     if !prof_status.is_success() {
         let detail = profile
             .get("errorMessage")
@@ -376,8 +382,7 @@ pub async fn refresh_microsoft(state: &AppState, account: &Account) -> Result<Ac
         .send()
         .await
         .map_err(|e| format!("刷新令牌失败: {e}"))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let (status, body) = json_response(resp).await?;
     if !status.is_success() {
         return Err(format!(
             "刷新令牌失败 (HTTP {status}): {}",

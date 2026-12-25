@@ -56,8 +56,10 @@ pub fn redact(text: &str) -> (String, usize) {
             (r"(?i)(/home/)([^/\r\n]+)", "${1}<user>"),
             (r"(?i)(/Users/)([^/\r\n]+)", "${1}<user>"),
             (r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<uuid>"),
-            (r"(?i)(--accessToken[= ]+)(\S+)", "${1}<token>"),
-            (r#"(?i)"(accessToken|msa_access_token|refresh_token)"\s*:\s*"[^"]*""#, r#""$1": "<token>""#),
+            (r"(?i)(--[a-z_-]*(?:access|refresh|client)[_-]?token[= ]+)(\S+)", "${1}<token>"),
+            (r#"(?i)"[a-z_-]*(?:access|refresh|client)[_-]?token"\s*:\s*"[^"]*""#, r#""<token>""#),
+            (r"(?i)(Bearer\s+)\S+", "${1}<token>"),
+            (r#"(?i)"?api[_-]?key"?\s*[:=]\s*"?[^"\s,}]+"#, r#""api_key": "<token>""#),
             // URL userinfo：http://user:password@host → http://user:<password>@host
             (r#"(?i)(https?://)([^/@:\s]+):([^@\s]+)@"#, "${1}${2}:<password>@"),
         ]
@@ -608,7 +610,7 @@ fn collect_logs(state: &AppState, inst: Option<&crate::models::Instance>) -> Vec
             });
         }
     }
-    let trace = std::env::temp_dir().join("qookix-install-debug.log");
+    let trace = crate::util::log_file_path();
     if let Some(tail) = tail_lines(&trace, 80) {
         out.push(DiagnosticSection {
             key: "install_log".into(),

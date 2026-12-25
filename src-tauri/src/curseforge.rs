@@ -1,8 +1,25 @@
 use crate::models::{InstalledContent, Instance};
 use crate::state::AppState;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager};
 
 const GAME_ID: u32 = 432; // Minecraft
+
+pub const CF_OFFICIAL_BASE: &str = "https://api.curseforge.com/v1";
+pub const CF_MCIM_BASE: &str = "https://mod.mcimirror.top/curseforge/v1";
+const SERVER_KEY_PATH: &str = "/api/v1/config/curseforge-key";
+const CACHE_FILE_NAME: &str = "qookix_cf_key.txt";
+/// 防止 401/403/429 时反复打服务端（服务端限流 10 次/分钟）。
+const REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
+/// 服务端下发 Key 请求超时。
+const SERVER_KEY_TIMEOUT: Duration = Duration::from_secs(12);
+/// 官方 API 探测超时（避免长超时把界面卡死）。
+const OFFICIAL_TIMEOUT: Duration = Duration::from_secs(8);
+/// MCIM 镜像请求超时（搜索结果未开 gzip 时体积较大，弱网下需要更宽裕的超时）。
+const MCIM_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// CurseForge class ids for Minecraft content.
 pub fn class_id_for(kind: &str) -> u32 {
@@ -21,15 +38,261 @@ pub const BUILTIN_CF_API_KEY: &str = match option_env!("CURSEFORGE_API_KEY") {
     None => "",
 };
 
-fn api_key(state: &AppState) -> Result<String, String> {
-    let s = state.settings();
-    if let Some(k) = s.curseforge_api_key.clone().filter(|k| !k.is_empty()) {
-        return Ok(k);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    User,
+    Builtin,
+    Server,
+}
+
+impl KeySource {
+    pub fn is_server(self) -> bool {
+        self == KeySource::Server
     }
-    if !BUILTIN_CF_API_KEY.is_empty() {
-        return Ok(BUILTIN_CF_API_KEY.to_string());
+}
+
+struct KeyState {
+    cached_server_key: Option<String>,
+    cache_loaded_for: Option<PathBuf>,
+    last_refresh_attempt: Option<Instant>,
+    app: Option<tauri::AppHandle>,
+}
+
+fn key_state() -> &'static Mutex<KeyState> {
+    static STATE: OnceLock<Mutex<KeyState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(KeyState {
+            cached_server_key: None,
+            cache_loaded_for: None,
+            last_refresh_attempt: None,
+            app: None,
+        })
+    })
+}
+
+fn lock_state() -> std::sync::MutexGuard<'static, KeyState> {
+    key_state().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 注册全局 AppHandle，用于发送 `browse://status` 事件及在登录生命周期触发服务端 Key 同步。
+pub fn set_app_handle(app: tauri::AppHandle) {
+    lock_state().app = Some(app);
+}
+
+fn emit_status(msg: &str) {
+    let app = lock_state().app.clone();
+    if let Some(app) = app {
+        let _ = app.emit("browse://status", json!({ "message": msg }));
     }
-    Err("未配置 CurseForge API Key，请在设置中填写，或用 CURSEFORGE_API_KEY 环境变量重新构建（可前往 console.curseforge.com 免费申请）".into())
+}
+
+fn cache_path(root: &Path) -> PathBuf {
+    root.join(CACHE_FILE_NAME)
+}
+
+fn read_cache_file(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn write_cache_file(path: &Path, key: &str) {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, trimmed);
+}
+
+fn load_cached_key(root: &Path) -> Option<String> {
+    let path = cache_path(root);
+    {
+        let g = lock_state();
+        if g.cache_loaded_for.as_deref() == Some(path.as_path()) {
+            return g.cached_server_key.clone();
+        }
+    }
+    let from_disk = read_cache_file(&path);
+    let mut g = lock_state();
+    if g.cache_loaded_for.as_deref() != Some(path.as_path()) {
+        g.cached_server_key = from_disk;
+        g.cache_loaded_for = Some(path);
+    }
+    g.cached_server_key.clone()
+}
+
+fn save_cached_key(root: &Path, key: &str) {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let path = cache_path(root);
+    {
+        let mut g = lock_state();
+        g.cached_server_key = Some(trimmed.to_string());
+        g.cache_loaded_for = Some(path.clone());
+    }
+    write_cache_file(&path, trimmed);
+}
+
+pub fn parse_server_key(val: &Value) -> Option<String> {
+    val.get("apiKey")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub fn should_fetch_server_key(force_fetch: bool, cached: Option<&str>) -> bool {
+    force_fetch || cached.is_none()
+}
+
+pub fn should_refresh_on_status(is_server_key: bool, status: u16) -> bool {
+    is_server_key && (status == 401 || status == 403)
+}
+
+pub fn resolve_key_from(
+    user_key: Option<&str>,
+    builtin_key: &str,
+    cached_server_key: Option<&str>,
+) -> Option<(String, KeySource)> {
+    if let Some(k) = user_key.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some((k.to_string(), KeySource::User));
+    }
+    let builtin = builtin_key.trim();
+    if !builtin.is_empty() {
+        return Some((builtin.to_string(), KeySource::Builtin));
+    }
+    cached_server_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|k| (k.to_string(), KeySource::Server))
+}
+
+/// 解析优先级：
+/// 1. 用户自填 `settings.curseforge_api_key`（不走自动轮换）
+/// 2. 编译期 `BUILTIN_CF_API_KEY`（不走自动轮换）
+/// 3. 服务端下发并本地缓存的 Key（遇 401/403 带冷却自动轮换）
+/// 4. `None`（直接走 MCIM 免 Key 兜底）
+pub fn resolve_key(state: &AppState) -> Option<(String, KeySource)> {
+    let user_key = state.settings().curseforge_api_key.clone();
+    let cached = load_cached_key(&state.root);
+    resolve_key_from(user_key.as_deref(), BUILTIN_CF_API_KEY, cached.as_deref())
+}
+
+pub fn fallback_mirror_base_from(configured_api: &str) -> String {
+    let trimmed = configured_api.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed == CF_OFFICIAL_BASE {
+        CF_MCIM_BASE.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn fallback_mirror_base(state: &AppState) -> String {
+    fallback_mirror_base_from(&crate::mirror::content_api(state, "curseforge"))
+}
+
+pub fn build_batch_file_ids_payload(file_id: &str) -> Result<Value, String> {
+    let id_num: u64 = file_id
+        .trim()
+        .parse()
+        .map_err(|_| format!("无效的 CurseForge fileId: {file_id}"))?;
+    Ok(json!({ "fileIds": [id_num] }))
+}
+
+pub fn wrap_single_file_from_batch(val: &Value, file_id: &str) -> Result<Value, String> {
+    let first = val
+        .get("data")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .cloned()
+        .ok_or_else(|| format!("CurseForge 镜像未找到文件 {file_id}"))?;
+    Ok(json!({ "data": first }))
+}
+
+/// 在后台触发一次服务端 CF Key 同步（供登录 / 2FA 登录成功后调用，不阻塞主命令）。
+pub fn spawn_server_key_sync(force_fetch: bool) {
+    let Some(app) = lock_state().app.clone() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let _ = sync_server_key(&state, force_fetch).await;
+    });
+}
+
+/// 同步服务端下发的 CurseForge Key（复用桌面端 `qookix` 会话与刷新机制）。
+/// - `force_fetch = true`（登录/2FA 登录）：强制拉取一次并在 200 且含有效 `apiKey` 时更新缓存。
+/// - `force_fetch = false`（启动恢复会话）：仅在本地尚无缓存 Key 时拉取（省配额）。
+/// - 未登录、401/403/429/503、网络错误或超时：绝不覆盖本地已有缓存。
+pub async fn sync_server_key(state: &AppState, force_fetch: bool) -> bool {
+    let cached = load_cached_key(&state.root);
+    if !should_fetch_server_key(force_fetch, cached.as_deref()) {
+        return true;
+    }
+    let Some(token) = crate::qookix::api::optional_access_token(state).await else {
+        return false;
+    };
+    fetch_server_key_with_token(state, &token).await.is_some()
+}
+
+/// 使用指定 Bearer token 从服务端拉取 CurseForge Key（裸 JSON 响应）。
+/// 仅在 200 且拿到非空 `apiKey` 时更新本地缓存；其余状态一律保留原缓存。
+async fn fetch_server_key_with_token(state: &AppState, token: &str) -> Option<String> {
+    let url = format!("{}{}", crate::qookix::api::BASE, SERVER_KEY_PATH);
+    let resp = state
+        .client
+        .get(&url)
+        .timeout(SERVER_KEY_TIMEOUT)
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await;
+
+    match resp {
+        Ok(r) => {
+            let status = r.status();
+            if status.is_success() {
+                if let Ok(val) = r.json::<Value>().await {
+                    if let Some(key) = parse_server_key(&val) {
+                        save_cached_key(&state.root, &key);
+                        crate::util::log_line("[curseforge] 已从服务端更新 CF Key 缓存");
+                        return Some(key);
+                    }
+                }
+                crate::util::log_line("[curseforge] 服务端 CF Key 响应缺少 apiKey");
+            } else {
+                crate::util::log_line(&format!(
+                    "[curseforge] 拉取服务端 CF Key 失败: HTTP {status}"
+                ));
+            }
+            None
+        }
+        Err(e) => {
+            crate::util::log_line(&format!("[curseforge] 拉取服务端 CF Key 失败: {e}"));
+            None
+        }
+    }
+}
+
+/// 若当前已登录且超过冷却时间，重新拉取一把服务端 Key（用于 CF 返回 401/403 后轮换）。
+async fn refresh_server_key(state: &AppState) -> Option<String> {
+    {
+        let mut g = lock_state();
+        if let Some(last) = g.last_refresh_attempt {
+            if last.elapsed() < REFRESH_COOLDOWN {
+                return None;
+            }
+        }
+        g.last_refresh_attempt = Some(Instant::now());
+    }
+    let token = crate::qookix::api::optional_access_token(state).await?;
+    fetch_server_key_with_token(state, &token).await
 }
 
 /// reqwest 的 Display 只给最外层（"error sending request for url (...)"），
@@ -40,7 +303,6 @@ fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
     let mut cur = e.source();
     while let Some(err) = cur {
         let msg = err.to_string();
-        // 有些层只是把上层的话重复一遍，跳过避免刷屏
         if !msg.is_empty() && !out.contains(&msg) {
             out.push_str(" <- ");
             out.push_str(&msg);
@@ -50,82 +312,209 @@ fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
-async fn get_from(
+async fn try_official_get(
     state: &AppState,
-    base: &str,
+    url: &str,
     key: &str,
-    path: &str,
-    query: &str,
-) -> Result<Value, String> {
-    let url = if query.is_empty() {
-        format!("{base}{path}")
-    } else {
-        format!("{base}{path}?{query}")
-    };
+) -> Option<(u16, Option<Value>)> {
     let resp = state
         .client
-        .get(&url)
+        .get(url)
+        .timeout(OFFICIAL_TIMEOUT)
         .header("x-api-key", key)
         .send()
         .await
-        .map_err(|e| format!("CurseForge 请求失败: {}", error_chain(&e)))?;
+        .ok()?;
+    let status = resp.status().as_u16();
+    if !resp.status().is_success() {
+        return Some((status, None));
+    }
+    let json = resp.json::<Value>().await.ok();
+    Some((status, json))
+}
+
+async fn try_official_post(
+    state: &AppState,
+    url: &str,
+    key: &str,
+    payload: &Value,
+) -> Option<(u16, Option<Value>)> {
+    let resp = state
+        .client
+        .post(url)
+        .timeout(OFFICIAL_TIMEOUT)
+        .header("x-api-key", key)
+        .json(payload)
+        .send()
+        .await
+        .ok()?;
+    let status = resp.status().as_u16();
+    if !resp.status().is_success() {
+        return Some((status, None));
+    }
+    let json = resp.json::<Value>().await.ok();
+    Some((status, json))
+}
+
+async fn mcim_get_json(state: &AppState, url: &str) -> Result<Value, String> {
+    let resp = state
+        .client
+        .get(url)
+        .timeout(MCIM_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| format!("CurseForge 镜像请求失败: {}", error_chain(&e)))?;
     let status = resp.status();
     let text = resp
         .text()
         .await
-        .map_err(|e| format!("读取 CurseForge 响应失败: {e}"))?;
-    let body: Value = serde_json::from_str(&text).map_err(|e| {
-        let snippet = text.chars().take(200).collect::<String>();
-        format!("CurseForge 响应解析失败 (HTTP {status}): {e}\n响应内容: {snippet}")
-    })?;
+        .map_err(|e| format!("读取 CurseForge 镜像响应失败: {e}"))?;
     if !status.is_success() {
-        let msg = body
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let reason = if text.contains("API Key missing or invalid") || text.contains("Forbidden") {
-            "CurseForge API Key 无效或未生效：请确认已在 console.curseforge.com 申请 API Key，并在「设置 → CurseForge API Key」中正确填写；新申请的 Key 可能需等待几分钟生效"
-        } else if msg.is_empty() {
-            "未知错误"
-        } else {
-            msg
-        };
-        return Err(format!("CurseForge API 错误 (HTTP {status}): {reason}"));
+        return Err(format!("CurseForge 镜像返回状态 HTTP {status}"));
     }
-    Ok(body)
+    serde_json::from_str(&text).map_err(|e| {
+        let snippet = text.chars().take(200).collect::<String>();
+        format!("CurseForge 镜像响应解析失败 (HTTP {status}): {e}\n响应内容: {snippet}")
+    })
 }
 
-/// 镜像站缺资源/报错时自动重试官方源；两边都失败才返回明确错误。
+async fn mcim_post_json(state: &AppState, url: &str, payload: &Value) -> Result<Value, String> {
+    let resp = state
+        .client
+        .post(url)
+        .timeout(MCIM_TIMEOUT)
+        .json(payload)
+        .send()
+        .await
+        .map_err(|e| format!("CurseForge 镜像请求失败: {}", error_chain(&e)))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取 CurseForge 镜像响应失败: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("CurseForge 镜像返回状态 HTTP {status}"));
+    }
+    serde_json::from_str(&text).map_err(|e| {
+        let snippet = text.chars().take(200).collect::<String>();
+        format!("CurseForge 镜像响应解析失败 (HTTP {status}): {e}\n响应内容: {snippet}")
+    })
+}
+
+/// 向 CurseForge 发起 GET 请求：
+/// 有 Key 时优先直连官方（8s 超时；服务端 Key 遇 401/403 带 10s 冷却重拉并重试一次），
+/// 无 Key 或官方不可用时自动回退到 MCIM 免 Key 镜像（30s 超时，不带无效 x-api-key）。
 async fn get(state: &AppState, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
-    let key = api_key(state)?;
     let query = params
         .iter()
         .map(|(k, v)| format!("{k}={}", crate::modrinth::urlencode(v)))
         .collect::<Vec<_>>()
         .join("&");
-    let base = crate::mirror::content_api(state, "curseforge");
-    let official = crate::mirror::content_api_from("", "curseforge");
-    let err_mirror = match get_from(state, &base, &key, path, &query).await {
-        Ok(v) => return Ok(v),
-        Err(e) => e,
+    let pq = if query.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{query}")
     };
-    // Key 本身无效时重试官方没有意义
-    if base == official || err_mirror.contains("API Key 无效") {
-        return Err(err_mirror);
+    let official_url = format!("{CF_OFFICIAL_BASE}{pq}");
+    let mirror_url = format!("{}{pq}", fallback_mirror_base(state));
+
+    if let Some((key, source)) = resolve_key(state) {
+        emit_status("正在连接 CurseForge 官方 API…");
+        if let Some((status, val)) = try_official_get(state, &official_url, &key).await {
+            if let Some(json) = val {
+                return Ok(json);
+            }
+            if should_refresh_on_status(source.is_server(), status) {
+                emit_status("官方返回鉴权失败，正在尝试获取新 Key…");
+                if let Some(new_key) = refresh_server_key(state).await {
+                    if new_key != key {
+                        emit_status("已换取新 Key，正在重试 CurseForge 官方 API…");
+                        if let Some((_, Some(json))) =
+                            try_official_get(state, &official_url, &new_key).await
+                        {
+                            return Ok(json);
+                        }
+                    }
+                }
+            }
+        }
+        emit_status("官方 API 不可用，正在切换到 MCIM 镜像…");
+        crate::util::log_line(&format!("[curseforge] 官方 API 不可用，回退镜像: {pq}"));
+    } else {
+        emit_status("未配置 API Key，正在通过 MCIM 镜像加载…");
     }
-    let err_official = match get_from(state, &official, &key, path, &query).await {
-        Ok(v) => return Ok(v),
-        Err(e) => e,
-    };
-    Err(format!(
-        "CurseForge 镜像与官方源都找不到该资源（镜像：{}；官方：{}）",
-        err_mirror, err_official
-    ))
+
+    mcim_get_json(state, &mirror_url).await
+}
+
+/// 获取单个文件信息：
+/// 官方支持 `GET /v1/mods/files/{id}`（或 `/mods/{pid}/files/{fid}`），但 MCIM 该路径返回 404，
+/// 回退时改用 MCIM 已验证可用的批量接口 `POST /v1/mods/files` 并取 `data[0]` 包回 `{ "data": first }`。
+async fn cf_get_file_json(state: &AppState, file_id: &str) -> Result<Value, String> {
+    let official_url = format!("{CF_OFFICIAL_BASE}/mods/files/{file_id}");
+    let mirror_url = format!("{}/mods/files", fallback_mirror_base(state));
+
+    if let Some((key, source)) = resolve_key(state) {
+        emit_status("正在获取 CurseForge 文件信息…");
+        if let Some((status, val)) = try_official_get(state, &official_url, &key).await {
+            if let Some(json) = val {
+                return Ok(json);
+            }
+            if should_refresh_on_status(source.is_server(), status) {
+                emit_status("官方返回鉴权失败，正在尝试获取新 Key…");
+                if let Some(new_key) = refresh_server_key(state).await {
+                    if new_key != key {
+                        emit_status("已换取新 Key，正在重试官方 API…");
+                        if let Some((_, Some(json))) =
+                            try_official_get(state, &official_url, &new_key).await
+                        {
+                            return Ok(json);
+                        }
+                    }
+                }
+            }
+        }
+        emit_status("官方 API 不可用，正在通过 MCIM 镜像获取文件信息…");
+    } else {
+        emit_status("正在通过 MCIM 镜像获取文件信息…");
+    }
+
+    let payload = build_batch_file_ids_payload(file_id)?;
+    let val = mcim_post_json(state, &mirror_url, &payload).await?;
+    wrap_single_file_from_batch(&val, file_id)
+}
+
+/// 批量获取模组信息（`POST /mods`）：同样遵守官方优先 + 服务端 Key 自动轮换 + MCIM 免 Key 回退。
+async fn cf_post_mods_batch(state: &AppState, mod_ids: &[u64]) -> Result<Value, String> {
+    let payload = json!({ "modIds": mod_ids });
+    let official_url = format!("{CF_OFFICIAL_BASE}/mods");
+    let mirror_url = format!("{}/mods", fallback_mirror_base(state));
+
+    if let Some((key, source)) = resolve_key(state) {
+        if let Some((status, val)) = try_official_post(state, &official_url, &key, &payload).await {
+            if let Some(json) = val {
+                return Ok(json);
+            }
+            if should_refresh_on_status(source.is_server(), status) {
+                if let Some(new_key) = refresh_server_key(state).await {
+                    if new_key != key {
+                        if let Some((_, Some(json))) =
+                            try_official_post(state, &official_url, &new_key, &payload).await
+                        {
+                            return Ok(json);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    mcim_post_json(state, &mirror_url, &payload).await
 }
 
 /// Fetch a single mod file's metadata (fileName, fileLength, downloadUrl) by project + file id.
-pub async fn file_info(state: &AppState, project_id: u64, file_id: u64) -> Result<Value, String> {
-    get(state, &format!("/mods/{project_id}/files/{file_id}"), &[]).await
+pub async fn file_info(state: &AppState, _project_id: u64, file_id: u64) -> Result<Value, String> {
+    cf_get_file_json(state, &file_id.to_string()).await
 }
 
 /// CurseForge relationType → dependency type string matching Modrinth format.
@@ -141,8 +530,8 @@ fn relation_type(rt: u64) -> &'static str {
 }
 
 /// Dependencies of a CurseForge file: fetch file → extract dependencies → batch-fetch mod info.
-pub async fn dependencies(state: &AppState, mod_id: &str, file_id: &str) -> Result<Vec<Value>, String> {
-    let body = get(state, &format!("/mods/{mod_id}/files/{file_id}"), &[]).await?;
+pub async fn dependencies(state: &AppState, _mod_id: &str, file_id: &str) -> Result<Vec<Value>, String> {
+    let body = cf_get_file_json(state, file_id).await?;
     let file = body.get("data").unwrap_or(&body);
     let deps = file.get("dependencies").and_then(|d| d.as_array()).cloned().unwrap_or_default();
     if deps.is_empty() {
@@ -153,29 +542,16 @@ pub async fn dependencies(state: &AppState, mod_id: &str, file_id: &str) -> Resu
         .iter()
         .filter_map(|d| d.get("modId").and_then(|v| v.as_u64()))
         .collect();
-    // Batch fetch mod info via POST /mods
+    // Batch fetch mod info via POST /mods (with official -> MCIM fallback & timeouts)
     let mut info_map: std::collections::HashMap<u64, (String, String)> = std::collections::HashMap::new();
     if !mod_ids.is_empty() {
-        let key = api_key(state)?;
-        let url = format!("{}/mods", crate::mirror::content_api(state, "curseforge"));
-        let payload = json!({ "modIds": mod_ids });
-        if let Ok(resp) = state
-            .client
-            .post(&url)
-            .header("x-api-key", &key)
-            .header("Content-Type", "application/json")
-            .body(payload.to_string())
-            .send()
-            .await
-        {
-            if let Ok(body) = resp.json::<Value>().await {
-                if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
-                    for m in data {
-                        if let Some(id) = m.get("id").and_then(|v| v.as_u64()) {
-                            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            let slug = m.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            info_map.insert(id, (name, slug));
-                        }
+        if let Ok(body) = cf_post_mods_batch(state, &mod_ids).await {
+            if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
+                for m in data {
+                    if let Some(id) = m.get("id").and_then(|v| v.as_u64()) {
+                        let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let slug = m.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        info_map.insert(id, (name, slug));
                     }
                 }
             }
@@ -651,7 +1027,7 @@ pub(crate) async fn install_file_replacing(
     kind: &str,
     replacement: Option<crate::content_replacement::Replacement>,
 ) -> Result<Value, String> {
-    let body = get(state, &format!("/mods/{mod_id}/files/{file_id}"), &[]).await?;
+    let body = cf_get_file_json(state, file_id).await?;
     let file = body.get("data").ok_or("未找到该文件")?;
     let filename = file
         .get("fileName")
@@ -781,8 +1157,8 @@ async fn install_modpack_inner(
     file_id: &str,
 ) -> Result<Value, String> {
     let task_id = lease.task_id;
-    let endpoint = format!("/mods/{modpack_id}/files/{file_id}");
-    let body = lease.until_cancelled(get(state, &endpoint, &[])).await??;
+    let file_id_owned = file_id.to_string();
+    let body = lease.until_cancelled(cf_get_file_json(state, &file_id_owned)).await??;
     let file = body.get("data").ok_or("未找到该文件")?;
     let filename = file
         .get("fileName")
@@ -857,8 +1233,8 @@ async fn install_modpack_inner(
             &instance,
             &source,
         );
-        let endpoint = format!("/mods/{pid}/files/{fid}");
-        let fbody = lease.until_cancelled(get(state, &endpoint, &[])).await??;
+        let fid_str = fid.to_string();
+        let fbody = lease.until_cancelled(cf_get_file_json(state, &fid_str)).await??;
         if let Some(fdata) = fbody.get("data") {
             metas.push((*pid, *fid, fdata.clone()));
         }
@@ -972,6 +1348,99 @@ mod tests {
         assert_eq!(rec.version_id.as_deref(), Some("1234567"));
         assert_eq!(rec.size, 2048);
         assert!(rec.enabled);
+    }
+
+    #[test]
+    fn parse_server_key_reads_bare_json() {
+        assert_eq!(
+            parse_server_key(&json!({ "apiKey": " $2a$10$abc " })),
+            Some("$2a$10$abc".to_string())
+        );
+        assert_eq!(parse_server_key(&json!({ "apiKey": "   " })), None);
+        assert_eq!(parse_server_key(&json!({ "apiKey": 12345 })), None);
+        assert_eq!(parse_server_key(&json!({ "ok": true })), None);
+    }
+
+    #[test]
+    fn should_fetch_server_key_respects_force_and_cache() {
+        assert!(should_fetch_server_key(true, None));
+        assert!(should_fetch_server_key(true, Some("cached-key")));
+        assert!(should_fetch_server_key(false, None));
+        assert!(!should_fetch_server_key(false, Some("cached-key")));
+    }
+
+    #[test]
+    fn should_refresh_on_status_only_for_server_key_auth_errors() {
+        assert!(should_refresh_on_status(true, 401));
+        assert!(should_refresh_on_status(true, 403));
+        assert!(!should_refresh_on_status(true, 404));
+        assert!(!should_refresh_on_status(true, 429));
+        assert!(!should_refresh_on_status(true, 503));
+        assert!(!should_refresh_on_status(false, 401));
+        assert!(!should_refresh_on_status(false, 403));
+    }
+
+    #[test]
+    fn resolve_key_from_follows_priority() {
+        assert_eq!(
+            resolve_key_from(Some(" user "), "builtin", Some("server")),
+            Some(("user".to_string(), KeySource::User))
+        );
+        assert_eq!(
+            resolve_key_from(Some("  "), " builtin ", Some("server")),
+            Some(("builtin".to_string(), KeySource::Builtin))
+        );
+        assert_eq!(
+            resolve_key_from(None, "", Some(" server ")),
+            Some(("server".to_string(), KeySource::Server))
+        );
+        assert_eq!(resolve_key_from(None, "   ", Some("   ")), None);
+        assert_eq!(resolve_key_from(None, "", None), None);
+    }
+
+    #[test]
+    fn fallback_mirror_base_from_defaults_to_mcim_and_keeps_custom() {
+        assert_eq!(fallback_mirror_base_from(""), CF_MCIM_BASE);
+        assert_eq!(fallback_mirror_base_from(CF_OFFICIAL_BASE), CF_MCIM_BASE);
+        assert_eq!(
+            fallback_mirror_base_from("https://proxy.example.com/curseforge/v1/"),
+            "https://proxy.example.com/curseforge/v1"
+        );
+    }
+
+    #[test]
+    fn batch_file_payload_and_wrap_single_file() {
+        assert_eq!(
+            build_batch_file_ids_payload(" 567890 ").unwrap(),
+            json!({ "fileIds": [567890u64] })
+        );
+        assert!(build_batch_file_ids_payload("not-a-number").is_err());
+
+        let wrapped = wrap_single_file_from_batch(
+            &json!({ "data": [{ "id": 567890, "fileName": "a.jar" }, { "id": 999 }] }),
+            "567890",
+        )
+        .unwrap();
+        assert_eq!(wrapped, json!({ "data": { "id": 567890, "fileName": "a.jar" } }));
+
+        assert!(wrap_single_file_from_batch(&json!({ "data": [] }), "567890").is_err());
+        assert!(wrap_single_file_from_batch(&json!({}), "567890").is_err());
+    }
+
+    #[test]
+    fn cache_file_preserves_existing_key_on_empty_write() {
+        let dir = std::env::temp_dir().join(format!("qookix_cf_test_{}", uuid::Uuid::new_v4()));
+        let path = cache_path(&dir);
+        assert_eq!(read_cache_file(&path), None);
+
+        write_cache_file(&path, "  server-key-1  ");
+        assert_eq!(read_cache_file(&path), Some("server-key-1".to_string()));
+
+        // 空值写入不应覆盖已有缓存
+        write_cache_file(&path, "   ");
+        assert_eq!(read_cache_file(&path), Some("server-key-1".to_string()));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

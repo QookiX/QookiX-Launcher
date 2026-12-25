@@ -9,7 +9,7 @@ use tauri::{Manager, State};
 // Settings & Java
 // ---------------------------------------------------------------------------
 
-/// 临时诊断命令：把前端的关键步骤写进 %TEMP%/qookix-install-debug.log。
+/// 临时诊断命令：把前端的关键步骤写进应用数据目录下的 diagnostics.log。
 /// 打包成 GUI 后看不到 console，前端排查线上问题只能靠落盘。
 #[tauri::command]
 pub fn log_debug(msg: String) {
@@ -83,36 +83,69 @@ pub fn list_mirrors() -> Value {
     crate::mirror::presets()
 }
 
+/// 镜像/内容 API 地址的公共校验：所有探测命令共用，避免只在一个入口做防护。
+fn validate_mirror_base(base: &str) -> Result<String, String> {
+    let base = base.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("镜像地址不能为空".into());
+    }
+    if base.len() > 256 {
+        return Err("镜像地址过长".into());
+    }
+    let parsed = reqwest::Url::parse(base).map_err(|_| "镜像地址无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("镜像地址必须使用 HTTPS".into());
+    }
+    let host = parsed.host_str().ok_or("镜像地址缺少主机名")?.to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".local") || !host.contains('.') {
+        return Err("镜像地址指向本机或内网，已拒绝".into());
+    }
+    Ok(base.to_string())
+}
+
+/// 域名解析结果也必须落在公网，防止 DNS 指向内网或云元数据地址。
+async fn validate_mirror_host(base: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(base).map_err(|_| "镜像地址无效".to_string())?;
+    let host = parsed.host_str().ok_or("镜像地址缺少主机名")?.to_ascii_lowercase();
+    let is_internal = |ip: std::net::IpAddr| match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+        }
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unique_local(),
+    };
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return if is_internal(ip) {
+            Err("镜像地址指向内网，已拒绝".into())
+        } else {
+            Ok(())
+        };
+    }
+    let mut resolved = false;
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    for addr in tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|e| format!("镜像地址解析失败: {e}"))?
+    {
+        resolved = true;
+        if is_internal(addr.ip()) {
+            return Err("镜像地址解析到内网，已拒绝".into());
+        }
+    }
+    if !resolved {
+        return Err("镜像地址没有可用的解析结果".into());
+    }
+    Ok(())
+}
+
 /// 测试镜像源连通性并返回首字节耗时（毫秒）。
 /// `base` 为空串表示测试官方源。仅发一个 GET 并读取状态，不下载正文。
 #[tauri::command]
 pub async fn test_mirror(state: State<'_, AppState>, base: String) -> Result<Value, String> {
-    let base = base.trim().trim_end_matches('/').to_string();
-    let url = if base.is_empty() {
+    let url = if base.trim().is_empty() {
         crate::mirror::OFFICIAL_MANIFEST.to_string()
     } else {
-        if base.len() > 256 {
-            return Err("镜像地址过长".into());
-        }
-        let parsed = reqwest::Url::parse(&base).map_err(|_| "镜像地址无效".to_string())?;
-        if parsed.scheme() != "https" {
-            return Err("镜像地址必须使用 HTTPS".into());
-        }
-        let host = parsed.host_str().ok_or("镜像地址缺少主机名")?.to_ascii_lowercase();
-        if host == "localhost" || host.ends_with(".local") || !host.contains('.') {
-            return Err("镜像地址指向本机或内网，已拒绝".into());
-        }
-        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-            let internal = match ip {
-                std::net::IpAddr::V4(v4) => {
-                    v4.is_loopback() || v4.is_private() || v4.is_link_local()
-                }
-                std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-            };
-            if internal {
-                return Err("镜像地址指向内网，已拒绝".into());
-            }
-        }
+        let base = validate_mirror_base(&base)?;
+        validate_mirror_host(&base).await?;
         format!("{base}/mc/game/version_manifest_v2.json")
     };
     let start = std::time::Instant::now();
@@ -146,6 +179,13 @@ pub async fn test_content_mirror(
     state: State<'_, AppState>,
     base: String,
 ) -> Result<Value, String> {
+    let base = if base.trim().is_empty() {
+        String::new()
+    } else {
+        let base = validate_mirror_base(&base)?;
+        validate_mirror_host(&base).await?;
+        base
+    };
     let api = crate::mirror::content_api_from(&base, "modrinth");
     let url = format!("{api}/search?query=test&limit=1");
     let start = std::time::Instant::now();

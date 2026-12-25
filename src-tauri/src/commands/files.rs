@@ -247,6 +247,10 @@ pub async fn import_modpack(
         .await;
         if let Err(e) = result {
             crate::util::log_line(&format!("[import_modpack] 安装失败: {e}"));
+            let _ = app2.emit(
+                "import://failed",
+                serde_json::json!({ "instanceId": iid, "error": e }),
+            );
         }
     });
 

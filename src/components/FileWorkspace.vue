@@ -654,6 +654,12 @@ onBeforeUnmount(() => {
   closed = true;
   window.removeEventListener("keydown", onGlobalKeydown);
   closeMenu();
+  // 切实例/离开页面会由父组件重建本组件；未保存的编辑先写回，避免静默丢失。
+  for (const tab of openTabs.value) {
+    if (isDirty(tab)) {
+      void props.operations.write(tab.rel, tab.content).catch((e) => message.error(String(e)));
+    }
+  }
 });
 </script>
 

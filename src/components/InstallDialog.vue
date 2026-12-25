@@ -7,6 +7,7 @@ import { useRouter } from "vue-router";
 import { NModal, NSelect, NButton, useMessage } from "naive-ui";
 import { api } from "../api";
 import { fmtDateStr as fmtDate, instanceLabel } from "../utils/format";
+import { copyText } from "../utils/clipboard";
 import { useInstancesStore } from "../stores/instances";
 import { useSlidingIndicator } from "../composables/useSlidingIndicator";
 import { IconCopy, IconExternal, IconGlobe } from "./icons";
@@ -49,7 +50,7 @@ const { t, locale } = useI18n();
 async function copyName() {
   if (!props.project?.title) return;
   try {
-    await navigator.clipboard.writeText(props.project.title);
+    await copyText(props.project.title);
     message.success(t('installDialog.copiedName'));
   } catch {
     message.error(t('installDialog.copyFailed'));

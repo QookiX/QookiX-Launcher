@@ -162,13 +162,27 @@ pub async fn cloud_sync_upload(
     // 超出配额时清理该世界最旧的快照
     emit(json!({ "kind": "upload", "step": "cleanup", "msg": "正在清理旧快照…" }));
     let keep = release::keep_per_world(&state);
-    let all = release::list(&state, &token, &repo_name, &account)
-        .await
-        .unwrap_or_default();
-    let cleaned = release::cleanup_quota(&state, &token, &account, &repo_name, &world_id, &all, keep)
-        .await
-        .unwrap_or(0);
-    Ok(json!({ "releaseId": release_id.id, "sizeBytes": size, "cleaned": cleaned }))
+    let mut cleanup_warning: Option<String> = None;
+    let all = match release::list(&state, &token, &repo_name, &account).await {
+        Ok(all) => all,
+        Err(e) => {
+            cleanup_warning = Some(format!("列出云端快照失败: {e}"));
+            Vec::new()
+        }
+    };
+    let cleaned = match release::cleanup_quota(&state, &token, &account, &repo_name, &world_id, &all, keep).await {
+        Ok(cleaned) => cleaned,
+        Err(e) => {
+            cleanup_warning = Some(format!("清理旧快照失败: {e}"));
+            0
+        }
+    };
+    Ok(json!({
+        "releaseId": release_id.id,
+        "sizeBytes": size,
+        "cleaned": cleaned,
+        "cleanupWarning": cleanup_warning,
+    }))
 }
 
 /// 列出云端全部快照（供"从云端恢复"浏览模式，前端按 worldId 分组）。

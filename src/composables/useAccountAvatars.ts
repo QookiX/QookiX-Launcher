@@ -1,4 +1,4 @@
-import { reactive, watch } from "vue";
+import { reactive, watch, effectScope, onScopeDispose, type EffectScope } from "vue";
 import { useAccountsStore } from "../stores/accounts";
 import { loadOfflineSkin } from "./useOfflineSkin";
 import { api } from "../api";
@@ -211,11 +211,12 @@ async function loadYggAvatar(acc: Extract<Account, { type: "yggdrasil" }>, force
   }
 }
 
-/** watches 只挂一次（模块级单例）。 */
-let initialized = false;
+/** watches 只挂一次，归属独立 scope，不随首个调用组件卸载而失效。 */
+let avatarScope: EffectScope | null = null;
 function ensureWatches() {
-  if (initialized) return;
-  initialized = true;
+  if (avatarScope) return;
+  avatarScope = effectScope(true);
+  avatarScope.run(() => {
   // 先同步恢复磁盘上的头像缓存（不依赖账号列表是否已经加载完）
   restoreAvatarCaches();
   const accounts = useAccountsStore();
@@ -291,12 +292,15 @@ function ensureWatches() {
 
   // 网络恢复（开机自启时网卡还没就绪的典型场景）：把所有缺头像的皮肤站账号重试一遍
   if (typeof window !== "undefined") {
-    window.addEventListener("online", () => {
+    const onOnline = () => {
       for (const acc of accounts.accounts) {
         if (acc.type === "yggdrasil" && !yggAvatarCache[acc.uuid]) void loadYggAvatar(acc);
       }
-    });
+    };
+    window.addEventListener("online", onOnline);
+    onScopeDispose(() => window.removeEventListener("online", onOnline));
   }
+  });
 }
 
 export function useAccountAvatars() {

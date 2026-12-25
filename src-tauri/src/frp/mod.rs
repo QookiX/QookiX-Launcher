@@ -63,19 +63,23 @@ mod job {
         }
     }
 
-    /// 把刚 spawn 的子进程收进 Job
-    pub fn adopt(child: &std::process::Child) {
+    /// 把刚 spawn 的子进程收进 Job；失败时调用方必须终止子进程。
+    pub fn adopt(child: &std::process::Child) -> Result<(), String> {
         unsafe {
-            if let Some(h) = job_handle() {
-                let _ = AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE);
+            let h = job_handle().ok_or("无法创建或配置 Job Object")?;
+            if AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE) == 0 {
+                return Err(format!("将 frpc 加入 Job Object 失败: {}", std::io::Error::last_os_error()));
             }
+            Ok(())
         }
     }
 }
 
 #[cfg(not(windows))]
 mod job {
-    pub fn adopt(_child: &std::process::Child) {}
+    pub fn adopt(_child: &std::process::Child) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -193,10 +197,13 @@ fn start_process(runtime: &mut Runtime, state: &AppState, key: TunnelKey, config
     std::fs::create_dir_all(log_path.parent().ok_or("日志目录无效")?).map_err(|err| err.to_string())?;
     let log = std::fs::File::create(&log_path).map_err(|err| format!("建立 frpc 日志失败: {err}"))?;
     let stderr = log.try_clone().map_err(|err| err.to_string())?;
-    let child = Command::new(frpc).arg("-c").arg(config).stdin(Stdio::null())
+    let mut child = Command::new(frpc).arg("-c").arg(config).stdin(Stdio::null())
         .stdout(Stdio::from(log)).stderr(Stdio::from(stderr)).spawn()
         .map_err(|err| format!("启动 frpc 失败: {err}"))?;
-    job::adopt(&child);
+    if let Err(err) = job::adopt(&child) {
+        let _ = child.kill();
+        return Err(format!("frpc 进程保护失败，已终止子进程: {err}"));
+    }
     runtime.processes.insert(key, child);
     Ok(log_path)
 }

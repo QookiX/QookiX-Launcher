@@ -645,6 +645,10 @@ fn section_blocks(section: &Value) -> Option<(Vec<String>, Vec<u16>)> {
 /// 1.16/1.18 是**每个 long 内部够用就截断**。两种方式的 long 数量不一样
 /// （位宽 5 时分别是 320 和 342），所以直接按长度判断，不用去猜版本号。
 fn unpack_into(idx: &mut [u16], longs: &fastnbt::LongArray, n: usize) {
+    // 调色板超过 u16 可表示的范围时视为损坏区块，不再继续位移解析。
+    if n == 0 || n > 65536 {
+        return;
+    }
     let bits = bits_for(n);
     let per = 64 / bits;
     let mask = (1u64 << bits) - 1;
@@ -767,10 +771,10 @@ fn legacy_name(id: u16) -> &'static str {
 /// 每项占多少 bit（跟游戏一致：至少 4）
 fn bits_for(n: usize) -> usize {
     let mut bits = 0;
-    while (1usize << bits) < n {
+    while bits < 16 && (1usize << bits) < n {
         bits += 1;
     }
-    bits.max(4)
+    bits.max(4).min(16)
 }
 
 fn is_air(id: &str) -> bool {

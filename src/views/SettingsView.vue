@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { motionScrollBehavior, prefersReducedMotion } from "../composables/useMotionPreference";
+import { useTimerScope } from "../composables/useTimerScope";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useMessage } from "naive-ui";
@@ -34,6 +35,7 @@ import SettingsDeveloper from "./settings/SettingsDeveloper.vue";
 const settings = useSettingsStore();
 const { t } = useI18n();
 const message = useMessage();
+const { delay } = useTimerScope();
 const instances = useInstancesStore();
 const cloudOpen = ref(false);
 const changelogRevision = ref(0);
@@ -198,7 +200,7 @@ function scrollToSetting(id: string) {
     el.scrollIntoView({ behavior: motionScrollBehavior(), block: "center" });
   }
   el.classList.add("setting-flash");
-  setTimeout(() => el.classList.remove("setting-flash"), 1200);
+  delay(() => el.classList.remove("setting-flash"), 1200);
 }
 function selectSetting(item: SettingItem) {
   activeItemId.value = item.id;
@@ -251,7 +253,7 @@ onMounted(() => {
   }
   if (!card) return;
   // 等设置数据回来、面板渲染完再滚过去，否则拿到的还是空节点
-  setTimeout(() => scrollToSetting(card), 320);
+  delay(() => scrollToSetting(card), 320);
 });
 onBeforeUnmount(() => {
   if (saveTimer) {

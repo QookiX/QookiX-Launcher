@@ -240,6 +240,7 @@ pub fn read_player(
     world: &str,
     uuid: &str,
 ) -> Result<Json, String> {
+    validate_player_id(uuid)?;
     let p = playerdata_dir(state, instance_id, world)?.join(format!("{uuid}.dat"));
     let d = level::read_level(&p)?;
     let abilities = level::get(&d, "abilities").cloned();
@@ -268,6 +269,7 @@ pub fn save_player(
     uuid: &str,
     patch: &Json,
 ) -> Result<String, String> {
+    validate_player_id(uuid)?;
     let dir = playerdata_dir(state, instance_id, world)?;
     let p = dir.join(format!("{uuid}.dat"));
     let backup = super::backup::backup_file(&p)?;

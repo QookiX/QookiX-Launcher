@@ -292,10 +292,22 @@ pub fn groups_path(state: &AppState) -> std::path::PathBuf {
 }
 
 pub fn load_groups(state: &AppState) -> Vec<InstanceGroup> {
-    std::fs::read_to_string(groups_path(state))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<InstanceGroup>>(&s).ok())
-        .unwrap_or_default()
+    let path = groups_path(state);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<InstanceGroup>>(&text) {
+        Ok(groups) => groups,
+        Err(e) => {
+            let backup = path.with_extension("json.corrupt");
+            let _ = std::fs::write(&backup, &text);
+            crate::util::log_line(&format!(
+                "[groups] 分组文件损坏，已备份到 {}：{e}",
+                backup.display()
+            ));
+            Vec::new()
+        }
+    }
 }
 
 /// 分组文件的读改写串行锁：create/rename/delete/reorder 都是 load→modify→save，
@@ -308,14 +320,7 @@ pub fn save_groups(state: &AppState, groups: &[InstanceGroup]) -> Result<(), Str
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(groups).map_err(|e| e.to_string())?;
-    // 原子写：先写同目录临时文件再 rename，避免写一半崩溃留下截断的 json
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
-    // Windows 的 rename 不能覆盖已存在文件，先移除旧文件（窗口极小且有锁保护）
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    crate::fsutil::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// 仅读取分组，缺失时回退为空列表（groups.json 本身就是唯一数据源）。

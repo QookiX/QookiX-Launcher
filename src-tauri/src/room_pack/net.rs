@@ -14,6 +14,7 @@
 //! 安全边界（docs/room-pack-sync-design.md §9）：公开大厅的元数据人人可读，
 //! 所以 `secret` 不能当 ACL。真正的边界是 HTTP 服务只认清单里登记过的文件。
 
+use base64::Engine;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -73,7 +74,7 @@ pub fn parse_route(s: &str) -> Option<PackRoute> {
     PackNet::parse(s).map(PackRoute::Lan)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PackNet {
     pub network: String,
     pub secret: String,
@@ -87,15 +88,33 @@ pub struct PackNet {
 }
 
 impl PackNet {
+    /// 新协议：前缀只标识版本，载荷是 base64url(JSON)，字段可安全包含任意字符。
     pub fn encode(&self) -> String {
+        let json = serde_json::to_vec(self).unwrap_or_default();
         format!(
-            "qkx1|{}|{}|{}|{}|{}|{}",
-            self.network, self.secret, self.peer_addr, self.vip, self.http_port, self.token
+            "qkx2.{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
         )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        let mut it = s.trim().split('|');
+        let s = s.trim();
+        if let Some(payload) = s.strip_prefix("qkx2.") {
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload)
+                .ok()?;
+            let parsed: Self = serde_json::from_slice(&bytes).ok()?;
+            if parsed.network.is_empty()
+                || parsed.peer_addr.is_empty()
+                || parsed.vip.is_empty()
+                || parsed.token.is_empty()
+            {
+                return None;
+            }
+            return Some(parsed);
+        }
+        // 兼容历史房间仍使用 qkx1|<...> 的分享码。
+        let mut it = s.split('|');
         if it.next()? != "qkx1" {
             return None;
         }
@@ -258,7 +277,7 @@ mod tests {
     fn pack_net_roundtrip() {
         let n = sample();
         let s = n.encode();
-        assert!(s.starts_with("qkx1|"));
+        assert!(s.starts_with("qkx2."));
         assert_eq!(PackNet::parse(&s), Some(n));
     }
 

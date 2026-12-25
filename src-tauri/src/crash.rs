@@ -1030,7 +1030,7 @@ pub fn analyze_text(text: &str, exit_code: Option<i32>) -> CrashDiagnosis {
     for rule in rules() {
         if let Some(caps) = rule.re.captures(text) {
             let m = caps.get(0).map(|m| m.as_str()).unwrap_or("");
-            let evidence: String = m.chars().take(240).collect();
+            let evidence: String = crate::diagnostics::redact(&m.chars().take(240).collect::<String>()).0;
             causes.push(CrashCause {
                 id: rule.spec.id.to_string(),
                 severity: rule.spec.severity.to_string(),

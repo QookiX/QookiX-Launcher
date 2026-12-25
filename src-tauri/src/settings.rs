@@ -156,8 +156,21 @@ pub(crate) fn commit_install_data(bootstrap: &Path, data: &Path, install: &Path)
 pub fn load_settings(root: &std::path::Path, conn: &rusqlite::Connection, fresh: bool) -> Settings {
     let stored = crate::db::get_setting(conn, "app")
         .or_else(|| std::fs::read_to_string(root.join("settings.json")).ok());
-    let mut json: serde_json::Map<String, serde_json::Value> = stored.as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default();
+    let mut json: serde_json::Map<String, serde_json::Value> = match stored.as_deref() {
+        None => serde_json::Map::new(),
+        Some(raw) => match serde_json::from_str(raw) {
+            Ok(value) => value,
+            Err(e) => {
+                let backup = root.join("settings.json.corrupt");
+                let _ = std::fs::write(&backup, raw);
+                crate::util::log_line(&format!(
+                    "[settings] 设置 JSON 损坏，已备份到 {}：{e}",
+                    backup.display()
+                ));
+                serde_json::Map::new()
+            }
+        },
+    };
     let legacy_credentials = SECRET_FIELDS.iter().any(|field| json.get(*field).is_some_and(|v| v.is_string()));
     for field in SECRET_FIELDS {
         let Some(protected) = crate::db::get_setting(conn, &credential_key(field)) else { continue };
@@ -168,7 +181,10 @@ pub fn load_settings(root: &std::path::Path, conn: &rusqlite::Connection, fresh:
             Err(error) => eprintln!("[credentials] 无法读取设置凭据 {field}: {error}"),
         }
     }
-    let mut settings: Settings = serde_json::from_value(serde_json::Value::Object(json)).unwrap_or_default();
+    let mut settings: Settings = serde_json::from_value(serde_json::Value::Object(json)).unwrap_or_else(|e| {
+        crate::util::log_line(&format!("[settings] 设置字段与当前版本不兼容，已使用默认值：{e}"));
+        Settings::default()
+    });
     // 兼容迁移：旧版本只有 proxy 没有 proxy_mode。
     // 若缺少 proxy_mode 但配置了自定义 proxy，则视为自定义模式。
     if settings.proxy_mode.is_empty() {
@@ -226,6 +242,8 @@ fn credential_key(field: &str) -> String {
 fn save_settings(conn: &rusqlite::Connection, settings: &Settings, patch: Option<&serde_json::Value>) -> Result<(), String> {
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     let settings = json.as_object_mut().ok_or("启动器设置格式无效")?;
+    // 数据目录的唯一真相源是 data-root.json；不再写回 DB/设置 JSON，避免多份副本漂移。
+    settings.remove("data_dir");
     let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
     for field in SECRET_FIELDS {
         let value = settings.remove(field);
@@ -754,7 +772,7 @@ mod tests {
         let conn = crate::db::open(&bootstrap).unwrap();
         let stale = temp.path().join("outdated");
         save_settings(&conn, &Settings { data_dir: stale.to_string_lossy().into_owned(), ..Settings::default() }, None).unwrap();
-        assert_eq!(configured_data_dir(&bootstrap), Some(stale));
+        assert_eq!(configured_data_dir(&bootstrap), None);
 
         write_data_root_pointer(&bootstrap, &target).unwrap();
         assert_eq!(configured_data_dir(&bootstrap), Some(target.clone()));

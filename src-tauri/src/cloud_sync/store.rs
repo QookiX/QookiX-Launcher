@@ -96,7 +96,16 @@ pub fn decrypt_secret(s: &str) -> String {
 }
 
 pub fn load(state: &AppState) -> CloudState {
-    load_at(&state_path(state)).unwrap_or_default()
+    let path = state_path(state);
+    match load_at(&path) {
+        Ok(value) => value,
+        Err(e) => {
+            crate::util::log_line(&format!("[cloud_sync] {e}，已使用空状态并保留损坏文件备份"));
+            let backup = path.with_extension("json.corrupt");
+            let _ = std::fs::rename(&path, &backup);
+            CloudState::default()
+        }
+    }
 }
 
 fn load_at(path: &std::path::Path) -> Result<CloudState, String> {

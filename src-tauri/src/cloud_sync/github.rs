@@ -47,8 +47,10 @@ where
     F: Fn(u64) -> Request,
     Request: std::future::Future<Output = Result<Option<Value>, String>>,
 {
+    const MAX_PAGES: u64 = 100;
+    const MAX_ENTRIES: usize = 10_000;
     let mut output = Vec::new();
-    for page in 1.. {
+    for page in 1..=MAX_PAGES {
         let Some(value) = request(page).await? else {
             return if page == 1 { Ok(None) } else { Err("GitHub 列表在分页读取期间消失".into()) };
         };
@@ -58,11 +60,14 @@ where
         };
         let done = entries.len() < 100;
         output.extend(entries);
+        if output.len() > MAX_ENTRIES {
+            return Err("GitHub 列表条目过多，已停止分页".into());
+        }
         if done {
             return Ok(Some(output));
         }
     }
-    unreachable!()
+    Err("GitHub 分页超过上限，已停止以避免无限请求".into())
 }
 
 /// 带令牌的 POST / PATCH / DELETE（JSON body），返回响应 JSON（204 返回 null）。

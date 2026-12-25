@@ -69,7 +69,7 @@ if (-not $signtool -or -not (Test-Path $signtool)) {
 }
 
 $ts = $env:QOOKIX_TIMESTAMP_URL
-if (-not $ts) { $ts = 'http://timestamp.digicert.com' }
+if (-not $ts) { $ts = 'https://timestamp.digicert.com' }
 
 $argsList = @('sign', '/fd', 'SHA256')
 if ($env:QOOKIX_CERT_PASSWORD) {
@@ -80,8 +80,11 @@ if ($env:QOOKIX_CERT_PASSWORD) {
 $argsList += @('/tr', $ts, '/td', 'SHA256')
 
 $failed = $false
+$missing = @($Files | Where-Object { -not (Test-Path $_) })
+if ($missing.Count -gt 0) {
+  throw "sign-windows: signing target(s) missing: $($missing -join ', ')"
+}
 foreach ($f in $Files) {
-  if (-not (Test-Path $f)) { continue }
   Write-Host "sign-windows: signing $f"
   & $signtool @argsList $f
   if ($LASTEXITCODE -ne 0) {

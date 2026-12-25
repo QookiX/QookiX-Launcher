@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { createLatestRequest } from "../composables/latestRequest";
 import { staggeredCardDelay } from "../composables/staggeredCardDelay";
+import { fmtSize } from "../utils/format";
+const formatSize = (bytes?: number) => (bytes == null ? "" : fmtSize(bytes));
 import UiStatus from "../components/UiStatus.vue";
 /**
  * 拾木空间投影库（独立页面，不再是模态框）。
@@ -538,19 +540,6 @@ function attachmentFromUrl(
   if (!byExt && !fileId) return null;
   const name = named || safeDecode(path.split("/").pop() ?? "") || t("shimu.attachment");
   return { url, name, fileId, size: extra.size, kind: kindOf(url, name) };
-}
-
-/** 字节数 → 人类可读（与站点附件卡同一口径） */
-function formatSize(bytes?: number): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
-  const units = ["B", "KB", "MB", "GB"];
-  let v = bytes;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${i === 0 || v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
 function kindLabel(kind: AttachKind): string {

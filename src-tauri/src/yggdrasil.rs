@@ -28,10 +28,25 @@ pub fn normalize_root(root: &str) -> String {
     root.trim().trim_end_matches('/').to_string()
 }
 
-/// 皮肤站相关外部 URL 必须是公网 http(s)，防止借后端探测内网。
-fn validate_public_url(url: &reqwest::Url) -> Result<(), String> {
+fn is_internal_ip(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unspecified() || v6.is_unique_local()
+        }
+    }
+}
+
+/// 皮肤站相关外部 URL 必须是公网地址：鉴权接口强制 HTTPS，其余地址校验
+/// DNS 解析结果，避免域名解析到内网或云元数据地址后由后端带凭据访问。
+async fn validate_public_url(url: &reqwest::Url) -> Result<(), String> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("地址协议不受支持".into());
+    }
+    if url.scheme() == "http" && url.path().contains("/authserver/") {
+        return Err("皮肤站鉴权接口必须使用 HTTPS，拒绝明文传输账号密码".into());
     }
     let host = url
         .host_str()
@@ -41,22 +56,38 @@ fn validate_public_url(url: &reqwest::Url) -> Result<(), String> {
         return Err("地址指向本机或内网，已拒绝".into());
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let internal = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local()
-            }
-            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-        };
-        if internal {
+        if is_internal_ip(ip) {
             return Err("地址指向内网，已拒绝".into());
         }
+        return Ok(());
+    }
+    let port = url.port_or_known_default().unwrap_or(443);
+    let mut resolved = false;
+    let addrs = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|e| format!("皮肤站地址解析失败: {e}"))?;
+    for addr in addrs {
+        resolved = true;
+        if is_internal_ip(addr.ip()) {
+            return Err("地址解析到内网，已拒绝".into());
+        }
+    }
+    if !resolved {
+        return Err("皮肤站地址没有可用的解析结果".into());
     }
     Ok(())
 }
 
 async fn post_json(state: &AppState, url: &str, body: &Value) -> Result<(u16, Value), String> {
-    let resp = state
-        .client
+    // 所有调用方都是鉴权端点，统一在此把关，不依赖具体路径前缀。
+    let parsed = reqwest::Url::parse(url).map_err(|_| "皮肤站鉴权地址无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("皮肤站鉴权接口必须使用 HTTPS，拒绝明文传输账号密码".into());
+    }
+    validate_public_url(&parsed).await?;
+    // 复用禁用重定向的 OAuth 客户端：避免带凭据的请求被 302 转去内网地址。
+    let client = crate::settings::oauth_http_client(state);
+    let resp = client
         .post(url)
         .json(body)
         .send()
@@ -67,18 +98,13 @@ async fn post_json(state: &AppState, url: &str, body: &Value) -> Result<(u16, Va
     // `resp.json()`，空 body 会报「解析失败」，validate 于是被误判成「令牌无效」，
     // 每次启动都白跑一次 refresh；而 refresh 会让旧令牌 rotate 失效，站点一旦
     // 不支持刷新（或有多端同时在用同一账号）就直接 403 Invalid token，启动失败。
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取皮肤站响应失败: {e}"))?;
+    let bytes = crate::util::read_response_limited(resp, 1024 * 1024).await?;
+    let text = String::from_utf8_lossy(&bytes);
     if text.trim().is_empty() {
         return Ok((status, Value::Null));
     }
     let v: Value = serde_json::from_str(&text).map_err(|_| {
-        format!(
-            "皮肤站返回了非 JSON 响应（HTTP {status}）：{}",
-            text.chars().take(120).collect::<String>()
-        )
+        format!("皮肤站返回了非 JSON 响应（HTTP {status}）")
     })?;
     Ok((status, v))
 }
@@ -188,7 +214,8 @@ pub async fn yggdrasil_textures(
     }
     validate_public_url(
         &reqwest::Url::parse(&root).map_err(|_| "皮肤站地址无效".to_string())?,
-    )?;
+    )
+    .await?;
     let mut url = format!("{root}/sessionserver/session/minecraft/profile/{pid}");
     if cache_bust.unwrap_or(false) {
         // 时间戳放在 query 上：既绕开按 URL 缓存的 CDN，站点自身也会忽略这个参数
@@ -232,7 +259,7 @@ pub async fn yggdrasil_textures(
     // 再复用统一的图片字节 / 尺寸 / 格式预算，避免 SSRF 与内存耗尽。
     async fn download(state: &AppState, url: &str) -> Result<(Vec<u8>, &'static str), String> {
         let parsed = reqwest::Url::parse(url).map_err(|_| "纹理地址无效".to_string())?;
-        validate_public_url(&parsed)?;
+        validate_public_url(&parsed).await?;
         crate::image_files::download(&state.client, url, false).await
     }
     let skin = match skin_url {
@@ -272,7 +299,8 @@ pub async fn yggdrasil_login(
             "请填写皮肤站 API 地址",
         ));
     }
-    validate_public_url(&reqwest::Url::parse(&root).map_err(|_| "皮肤站地址无效".to_string())?)?;
+    validate_public_url(&reqwest::Url::parse(&root).map_err(|_| "皮肤站地址无效".to_string())?)
+        .await?;
     if username.trim().is_empty() || password.is_empty() {
         return Err(crate::error_code::tagged(
             crate::error_code::code::YGG_CREDENTIALS,
@@ -617,6 +645,12 @@ pub async fn ensure_authlib_injector(state: &AppState, _api_root: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn auth_http_is_rejected_even_with_site_prefix() {
+        let url = reqwest::Url::parse("http://skin.example.com/api/yggdrasil/authserver/authenticate").unwrap();
+        assert!(validate_public_url(&url).await.is_err());
+    }
 
     #[test]
     fn normalize_root_trims_slash_and_space() {

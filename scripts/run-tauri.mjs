@@ -74,7 +74,7 @@ function signFiles(files) {
 if (process.platform === 'win32' && (isBuild || !existsSync(uiExe))) {
   const build = spawnSync(
     'cargo',
-    ['build', '--release', '--manifest-path', path.join(crateDir, 'Cargo.toml')],
+    ['build', '--release', '--locked', '--manifest-path', path.join(crateDir, 'Cargo.toml')],
     { stdio: 'inherit' },
   )
   if (build.status !== 0) process.exit(build.status ?? 1)
@@ -110,8 +110,8 @@ if (existsSync(envLocal)) {
 // The bundler signs Windows binaries before it packages and signs updater artifacts.
 if (isBuild && shouldSign()) {
   const signCommand = {
-    cmd: 'powershell',
-    args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', signScript, '-Files', '%1'],
+    cmd: 'node',
+    args: [path.join(projectRoot, 'scripts', 'sign-one.mjs'), '%1'],
   }
   args.push('--config', JSON.stringify({ bundle: { windows: { signCommand } } }))
 }
