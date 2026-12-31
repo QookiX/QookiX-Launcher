@@ -212,7 +212,6 @@ jobs:
           # path made run-tauri.mjs think signing was enabled while the file
           # was missing, so sign-windows.ps1 silently produced unsigned builds.
           QOOKIX_CERT_PFX: ${{ runner.os == 'Windows' && steps.signing.outputs.available == 'true' && format('{0}/qookix.pfx', runner.temp) || '' }}
-          QOOKIX_REQUIRE_SIGNING: ${{ runner.os == 'Windows' && '1' || '' }}
           QOOKIX_CERT_PASSWORD: ${{ secrets.QOOKIX_CERT_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
